@@ -998,9 +998,9 @@
     if (all.length < 4) return "";
     const top = all.sort((x, y) => y.pts - x.pts).slice(0, 10);
     return section(`Top performers · week ${wk.week}`, wk.final ? "The best starters across the league this week." : "The best starters across the league so far this week.",
-      `<div class="tp-strip">${top.map((p, i) => `<a class="tp-card${isMine(teamById[p.owner]) ? " mine" : ""}" href="${href("matchups", { week: wk.week, game: p.game, team: p.owner, player: p.id })}">
+      `<div class="tp-strip">${top.map((p, i) => `<button type="button" class="tp-card${isMine(teamById[p.owner]) ? " mine" : ""}" data-stat="${p.id}" data-stat-week="${wk.week}" title="See ${esc(p.name)}'s stat line">
         <span class="tp-rank" aria-hidden="true">${i + 1}</span>${pPhoto(p)}<span class="tp-name">${esc(p.name)}</span><span class="tp-meta">${esc(p.pos)} · ${esc(p.team)}</span>
-        <span class="tp-pts">${fmt(p.pts)}</span><span class="tp-owner">${esc(teamById[p.owner].name)}</span></a>`).join("")}</div>`);
+        <span class="tp-pts">${fmt(p.pts)}</span><span class="tp-owner">${esc(teamById[p.owner].name)}</span></button>`).join("")}</div>`);
   }
   const gPhoto = (p, pos) => p ? pPhoto({ id: p.id, name: p.n || p.name, pos: pos || p.pos, team: p.team }) : "";
   const topStarters = (sd, n, by) => (sd.lineup || []).filter(p => p.slot !== "BE" && p.slot !== "IR" && (p[by] || 0) > 0).sort((x, y) => (y[by] || 0) - (x[by] || 0)).slice(0, n).map(p => ({ ...p, pts: p[by] }));
@@ -5657,7 +5657,7 @@
       ["Cleaner icons and a shorter big-plays list", "Every page, Matchups → Weekly", "One set of line icons replaces the emoji used as buttons (reactions, trash talk, locks, play). Recent big plays on Matchups drops the reaction button and the Gamecast link to take less room; the full Big plays tab still has both.", "#/matchups"],
       ["Scoreboard matchups", "Matchups → Weekly", "Every matchup is now a score bug: both logos facing off, big scores, a win-chance bar across the card and each side's top three scorers with their photos. Upcoming weeks use the same card with projections.", "#/matchups"],
       ["Player photos", "Box scores, rosters, Big plays, Watch guide, waiver targets, trades, record book, Games", "Small ESPN headshots (a team logo for a defense) next to player names across the site, including Pick 4, Rank 'em and Guess the graph. A photo that can't load shows the player's initials.", "#/matchups"],
-      ["Top performers", "Matchups → Weekly", "A row of photo cards with the week's 10 best starters across the league, their points and their fantasy team. Your players are outlined; tap one for the box score.", "#/matchups"],
+      ["Top performers", "Matchups → Weekly", "A row of photo cards with the week's 10 best starters across the league, their points and their fantasy team. Your players are outlined; tap one for his stat line.", "#/matchups"],
       ["Points by week", "My team → Schedule", "A chart of your score every finished week against the league median. Wins are solid bars, losses outlined, each labeled W or L. Tap a bar for that week's box score.", "#/myteam"],
       ["A cleaner, easier-to-read look", "Every page", "Bigger headings, scoreboard-style numbers, and Standings and the Record book as open lists instead of a box per row. Colored text is darker so it's easy to read, labels are in normal case, small text is bigger and every button is easier to tap. Every main page now passes an accessibility check in light mode, dark mode and on phones.", "#/"],
       ["Look ahead on Matchups", "Matchups → Weekly, Watch guide", "The week strip now runs through the last playoff week. Upcoming weeks show their matchups with each team's best projected lineup, projected points and win chance, and a Watch guide preview. Week 15 shows the first-round pairings if the playoffs started today; later rounds wait for results.", "#/matchups"],
@@ -6594,7 +6594,7 @@
   });
   document.addEventListener("keydown", e => {
     const line = e.target.closest && e.target.closest("[data-stat]");
-    if (line && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); line.click(); }
+    if (line && line.tagName !== "BUTTON" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); line.click(); } // real buttons click on their own
   });
 
   // ---------------------------------------------------------------- shareable image cards
