@@ -276,10 +276,11 @@ Each build checks itself before publishing; if a check fails, the job stops and 
   only reported. Calls to the live worker are passed through with the real site's origin. After a pass, a
   fingerprint of the code files (`site/*.js|css|html|webmanifest` and the check itself, not the data) is saved in
   the Actions cache, so the 5-minute data refreshes skip it until the code changes again. Run it locally with
-  `npm install --no-save playwright-core@1.48.2 && node check_site.mjs`.
+  `npm install --no-save playwright-core@1.48.2 axe-core@4.10.2 && node check_site.mjs`.
 - If the browser check is wrongly blocking a good build: **Run workflow** with **Skip the browser check** ticked.
-- **Report, never blocking** (end of `check_site.mjs`, new code only): an accessibility scan of the 11 main pages with
-  `axe-core` (issues grouped by rule, with impact, count and an example element) and a cold first load of Standings
+- **Report, never blocking** (end of `check_site.mjs`, new code only): an accessibility scan of the 15 main pages in
+  light mode, dark mode and at phone size with `axe-core` (issues grouped by rule, with impact, count, where and an example
+  element; serious ones also add a warning to the run) and a cold first load of Standings
   on a throttled phone (Chrome's slow 4G, 4x slower CPU, empty cache, files gzipped like GitHub Pages), printed in
   the log and on the run's summary page. A first load over 10 seconds adds a warning.
 - **Numbers audit** (`audit_season` in build.py, every build, never blocking): each season's finished regular-season
@@ -539,8 +540,18 @@ Settings → Getting started → **Take the tour** replays it. Saved in `localSt
 
 The only layout (since Nov 28, 2026; it used to be a per-device switch in Settings): the `compact` class is on
 `<html>` in `index.html` and added again by `app.js`. Tighter table rows, matchup cards, tiles, game lists and spacing, and the one-line explanation
-with ⓘ on every screen size. Tap targets stay at least 36 px. Styles are the `.compact` rules at the end of
+with ⓘ on every screen size. Tap targets are at least 40 px. Styles are the `.compact` rules at the end of
 `site/style.css`.
+
+## Look and accessibility
+
+The design rules (colors and the text-safe versions of each accent, type, components, interaction) are in
+[DESIGN.md](DESIGN.md). In short: numbers use Archivo widened like a stadium scoreboard; the masthead has yard lines;
+matchups are score bugs (`scoreBug()` in `app.js`); lists like Standings and the Record book sit on the page with
+ruled rows; and player headshots (`pPhoto()`) come from ESPN's image server at about 9 KB each, falling back to
+initials. Accessibility: every text color passes 4.5:1 in light and dark, dimmed rows swap text colors instead of
+using opacity, the smallest text is 11 px, tap targets are at least 40 px, focus is always visible, and motion
+respects reduced-motion settings. `check_site.mjs` scans the main pages in light, dark and phone views.
 
 ## Games tab
 

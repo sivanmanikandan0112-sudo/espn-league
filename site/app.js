@@ -38,6 +38,14 @@
     ? `<img class="logo ${cls || ""}" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-ini="${esc(initials(name))}">`
     : `<span class="logo ${cls || ""}">${esc(initials(name))}</span>`;
   const logo = t => logoImg(t.logo, t.name);
+  // A player's ESPN headshot (an NFL defense: its team logo), shrunk by ESPN's image server to ~9 KB instead of ~290 KB.
+  // Decorative: the name always sits beside it, so alt="" keeps screen readers from reading the name twice. Fixed size so
+  // nothing shifts as photos load; a photo that fails to load turns into the player's initials (the "logo" error handler).
+  const pPhoto = p => {
+    if (!p || !p.id) return "";
+    const img = p.pos === "D/ST" ? `/i/teamlogos/nfl/500/${encodeURIComponent(String(p.team || "").toLowerCase())}.png` : `/i/headshots/nfl/players/full/${encodeURIComponent(p.id)}.png`;
+    return `<img class="logo ph${p.pos === "D/ST" ? " ph-dst" : ""}" src="https://a.espncdn.com/combiner/i?img=${img}&amp;w=96&amp;h=70&amp;cb=1" alt="" width="28" height="28" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-ini="${esc(initials(p.name))}">`;
+  };
   const chev = '<svg class="chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
   const ago = iso => {
     const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
@@ -948,12 +956,47 @@
     const word = (STATUS_WORD[st] || st.replace(/_/g, " ").toLowerCase());
     return ` <span class="inj-tag ${INJ_LVL[st] || "q"}" title="ESPN: ${esc(word)}">${esc(INJ[st] || st.replace(/_/g, " "))}</span>`;
   }
+  // A matchup as a TV-style score bug: both teams' logos facing each other, the scores big underneath, the win-chance bar
+  // across the card, and each side's top scorers as photos. Used for this week's games and upcoming ones.
+  //   o.sides: [{ team, pts, small, won, lost, stars: [players] } x2] (a missing side = bye), o.status: "Live" etc,
+  //   o.wp: [a%, b%] or null, o.wpTitle: where the win chance comes from
+  function scoreBug(o) {
+    const [A, B] = o.sides;
+    const side = (sd, r) => {
+      if (!sd) return `<div class="sb-side ${r}"><span class="logo">—</span><div class="sb-name"><div class="team-name">Bye</div></div></div>`;
+      const t = teamById[sd.team];
+      return `<div class="sb-side ${r}${sd.lost ? " lost" : ""}">${logo(t)}<div class="sb-name"><div class="team-name">${esc(t.name)}</div>
+        <div class="team-mgr">${esc(t.manager)} · ${record(t)}${sd.seed ? ` · #${sd.seed} seed` : ""}</div></div></div>`;
+    };
+    const score = (sd, r) => !sd ? `<div class="sb-score ${r}"></div>` : `<div class="sb-score ${r}${sd.lost ? " lost" : ""}">
+      <span class="score">${sd.pts == null ? "—" : fmt(sd.pts)}</span>${sd.won ? '<span class="win-tag">W</span>' : ""}${sd.small ? `<small>${sd.small}</small>` : ""}</div>`;
+    const stars = (sd, r) => !sd || !(sd.stars || []).length ? `<div class="sb-stars ${r}"></div>` : `<div class="sb-stars ${r}">${sd.stars.map(p =>
+      `<span class="sb-star" title="${esc(p.name)}: ${fmt(p.pts)}">${pPhoto(p)}<span class="sb-star-v"><span class="visually-hidden">${esc(p.name)} </span>${fmt(p.pts)}</span></span>`).join("")}</div>`;
+    const wp = o.wp ? `<div class="sb-wp" title="${esc(o.wpTitle || "")}"><span class="sb-wp-n${o.wp[0] >= o.wp[1] ? " fav" : ""}">${o.wp[0]}%</span>
+      <div class="sb-wp-bar" role="img" aria-label="Win chance: ${A ? esc(teamById[A.team].name) : "bye"} ${o.wp[0]}%, ${B ? esc(teamById[B.team].name) : "bye"} ${o.wp[1]}%"><span style="width:${o.wp[0]}%"></span></div>
+      <span class="sb-wp-n${o.wp[1] > o.wp[0] ? " fav" : ""}">${o.wp[1]}%</span></div>` : "";
+    return `<div class="sb">${side(A, "l")}<span class="sb-mid${o.live ? " live" : ""}">${esc(o.status)}</span>${side(B, "r")}
+      ${score(A, "l")}<span class="sb-dash" aria-hidden="true">–</span>${score(B, "r")}${wp}${o.stars !== false ? stars(A, "l") + "<span></span>" + stars(B, "r") : ""}</div>`;
+  }
+  // The week's best starters across the league, as a scrollable row of photo cards (Matchups → Weekly).
+  function topPerformers(wk) {
+    const all = wk.games.flatMap(g => g.sides.filter(Boolean).flatMap(sd => (sd.lineup || []).filter(p => p.slot !== "BE" && p.slot !== "IR" && p.pts > 0).map(p => ({ ...p, owner: sd.team, game: g.id }))));
+    if (all.length < 4) return "";
+    const top = all.sort((x, y) => y.pts - x.pts).slice(0, 10);
+    return section(`Top performers · week ${wk.week}`, wk.final ? "The best starters across the league this week." : "The best starters across the league so far this week.",
+      `<div class="tp-strip">${top.map((p, i) => `<a class="tp-card${isMine(teamById[p.owner]) ? " mine" : ""}" href="${href("matchups", { week: wk.week, game: p.game, team: p.owner, player: p.id })}">
+        <span class="tp-rank" aria-hidden="true">${i + 1}</span>${pPhoto(p)}<span class="tp-name">${esc(p.name)}</span><span class="tp-meta">${esc(p.pos)} · ${esc(p.team)}</span>
+        <span class="tp-pts">${fmt(p.pts)}</span><span class="tp-owner">${esc(teamById[p.owner].name)}</span></a>`).join("")}</div>`);
+  }
+  const gPhoto = (p, pos) => p ? pPhoto({ id: p.id, name: p.n || p.name, pos: pos || p.pos, team: p.team }) : "";
+  const topStarters = (sd, n, by) => (sd.lineup || []).filter(p => p.slot !== "BE" && p.slot !== "IR" && (p[by] || 0) > 0).sort((x, y) => (y[by] || 0) - (x[by] || 0)).slice(0, n).map(p => ({ ...p, pts: p[by] }));
+
   function boxCol(side, hl, week) {
     const t = teamById[side.team];
     const start = side.lineup.filter(p => p.slot !== "BE" && p.slot !== "IR");
     const bench = side.lineup.filter(p => p.slot === "BE" || p.slot === "IR");
-    const line = (p, b) => `<div class="box-line${b ? " bench" : ""}${hl && String(p.id) === hl ? " hl" : ""}" role="button" tabindex="0" data-stat="${p.id}" data-stat-week="${week}" title="See ${esc(p.name)}'s stat line"><span class="slot ${esc(POS.includes(p.slot) ? p.slot : p.pos)}" style="font-size:10px;font-weight:700;text-align:center">${esc(p.slot)}</span><span class="pn" title="${esc(p.name)} · ${esc(p.pos)} ${esc(p.team)}">${esc(p.name)}${injTag(p, week)}${hurtTag(p.id, week)}</span><span class="pp">${fmt(p.pts)}</span></div>`;
-    return `<div class="box-col"><h4>${esc(t.name)}</h4>${start.map(p => line(p, false)).join("")}${bench.length ? '<div class="box-sep">BENCH</div>' + bench.map(p => line(p, true)).join("") : ""}</div>`;
+    const line = (p, b) => `<div class="box-line${b ? " bench" : ""}${hl && String(p.id) === hl ? " hl" : ""}" role="button" tabindex="0" data-stat="${p.id}" data-stat-week="${week}" title="See ${esc(p.name)}'s stat line"><span class="slot ${esc(POS.includes(p.slot) ? p.slot : p.pos)}" style="font-size:11px;font-weight:700;text-align:center">${esc(p.slot)}</span><span class="pn" title="${esc(p.name)} · ${esc(p.pos)} ${esc(p.team)}">${pPhoto(p)}${esc(p.name)}${injTag(p, week)}${hurtTag(p.id, week)}</span><span class="pp">${fmt(p.pts)}</span></div>`;
+    return `<div class="box-col"><h4>${esc(t.name)}</h4>${start.map(p => line(p, false)).join("")}${bench.length ? '<div class="box-sep">Bench</div>' + bench.map(p => line(p, true)).join("") : ""}</div>`;
   }
 
   function recapCard(w) {
@@ -1115,7 +1158,7 @@
     const lead = e.score ? e.score[0] - e.score[1] : null;
     const status = lead == null ? "" : Math.abs(lead) < 0.005 ? `ties ${esc(o.name)}` : `${lead > 0 ? "leads" : "trails"} ${esc(o.name)} by ${Math.abs(lead).toFixed(2)}`;
     const when = new Date(e.t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-    return `<div class="play${e.starter ? "" : " bench"}"><span class="play-t">${when}</span>
+    return `<div class="play${e.starter ? "" : " bench"}"><span class="play-t">${pPhoto({ id: e.pid, name: e.name, pos: e.pos, team: e.nfl })}${when}</span>
       <span class="play-what"><b>${esc(e.name)}</b> <span class="muted">${esc(e.pos)}${e.nfl ? " · " + esc(e.nfl) : ""}</span> · ${esc(e.label)}${e.starter ? "" : ' <span class="muted">(bench)</span>'}${watchLink(e)}
       <span class="team-mgr">${esc(t.name)}${status ? " " + status : ""}</span>${playLinks(e)}${rxRow(e.week || L.currentWeek, `p:${e.pid}-${e.t}`)}</span>
       <span class="play-d ${e.delta >= 0 ? "pos" : "neg"}">${e.delta >= 0 ? "+" : ""}${e.delta.toFixed(2)}</span></div>`;
@@ -1377,16 +1420,13 @@
     const mineFirst = g => g.sides.some(sd => isMine(teamById[sd.team])) ? 0 : 1;
     const cards = F.games.slice().sort((a, b) => mineFirst(a) - mineFirst(b)).map(g => {
       const [a, b] = g.sides;
-      const row = sd => {
-        const t = teamById[sd.team], o = sd === a ? b : a, p = Math.round(sd.winProb * 100);
-        return `<div class="side-row">${logo(t)}<span style="min-width:0"><div class="team-name">${esc(t.name)}${F.kind === "today" && t.seed ? ` <span class="muted">#${t.seed}</span>` : ""}</div><div class="team-mgr">${esc(t.manager)} · ${record(t)}</div></span>
-          <span class="wp${sd.winProb > o.winProb ? " fav" : ""}" title="Win chance from the playoff-odds model">${p}% <small>to win</small></span>
-          <span class="score">${sd.proj.toFixed(1)}<small>projected</small></span></div>`;
-      };
-      const line = p => `<div class="box-line"><span class="slot ${esc(POS.includes(p.slot) ? p.slot : p.pos)}" style="font-size:10px;font-weight:700;text-align:center">${esc(p.slot)}</span><span class="pn">${esc(p.name)}${p.injury && p.injury !== "ACTIVE" ? ` <span class="inj-tag ${INJ_LVL[p.injury] || "q"}" title="ESPN: ${esc(STATUS_WORD[p.injury] || p.injury)}">${esc(INJ[p.injury] || p.injury)}</span>` : ""}</span><span class="pp">${p.proj.toFixed(1)}</span></div>`;
+      const line = p => `<div class="box-line"><span class="slot ${esc(POS.includes(p.slot) ? p.slot : p.pos)}" style="font-size:11px;font-weight:700;text-align:center">${esc(p.slot)}</span><span class="pn">${pPhoto(p)}${esc(p.name)}${p.injury && p.injury !== "ACTIVE" ? ` <span class="inj-tag ${INJ_LVL[p.injury] || "q"}" title="ESPN: ${esc(STATUS_WORD[p.injury] || p.injury)}">${esc(INJ[p.injury] || p.injury)}</span>` : ""}</span><span class="pp">${p.proj.toFixed(1)}</span></div>`;
       const col = sd => `<div class="box-col"><h4>${esc(teamById[sd.team].name)}</h4>${sd.lineup.map(line).join("")}</div>`;
-      return `<article class="game future${g.sides.some(sd => isMine(teamById[sd.team])) ? " mine" : ""}"><div class="game-btn fut">${row(a)}${row(b)}
-          <div class="game-foot"><span>${round || "Regular season"} · Upcoming</span></div></div>
+      const pa = Math.round(100 * a.winProb / ((a.winProb + b.winProb) || 1));
+      const bugSide = sd => ({ team: sd.team, pts: sd.proj, small: "projected", seed: F.kind === "today" ? teamById[sd.team].seed : null, stars: topStarters(sd, 3, "proj") });
+      const bug = scoreBug({ sides: [bugSide(a), bugSide(b)], status: "Upcoming", wp: [pa, 100 - pa], wpTitle: "Win chance from the playoff-odds model" });
+      return `<article class="game future${g.sides.some(sd => isMine(teamById[sd.team])) ? " mine" : ""}"><div class="game-btn fut sb-btn">${bug}
+          <div class="game-foot"><span>${round || "Regular season"} · top projected starters</span></div></div>
         <details class="fut-box"><summary>Projected lineups</summary><div class="fut-lineups">${col(a)}${col(b)}</div></details></article>`;
     }).join("");
     main.innerHTML = head + note + `<div class="games">${cards}</div>`;
@@ -1411,26 +1451,15 @@
     const games = wk.games.slice().sort((a, b) => mineFirst(a) - mineFirst(b) || (a.tier === "WINNERS_BRACKET" ? 0 : 1) - (b.tier === "WINNERS_BRACKET" ? 0 : 1)).map(g => {
       const [a, b] = g.sides;
       const winnerId = g.winner === "HOME" ? a && a.team : g.winner === "AWAY" ? b && b.team : null;
-      const row = s => {
-        if (!s) return `<div class="side-row"><span class="logo">—</span><b>Bye</b><span></span></div>`;
-        const t = teamById[s.team];
-        const won = winnerId === s.team, lost = winnerId && !won;
-        const other = s === a ? b : a;
-        const wpv = !wk.final && s.winProb != null ? Math.round(s.winProb * 100) : null;
-        const fav = wpv != null && other && other.winProb != null && s.winProb > other.winProb;
-        return `<div class="side-row${lost ? " lost" : ""}">${logo(t)}
-          <span style="min-width:0"><div class="team-name">${esc(t.name)}${won ? '<span class="win-tag">W</span>' : ""}</div><div class="team-mgr">${esc(t.manager)} · ${record(t)}</div></span>
-          ${wpv != null ? `<span class="wp${fav ? " fav" : ""}" title="ESPN live win probability">${wpv}% <small>to win</small></span>` : "<span></span>"}
-          <span class="score">${fmt(s.pts)}${s.proj != null ? `<small>proj ${fmt(s.proj)}</small>` : ""}</span></div>`;
-      };
       const isOpen = open === String(g.id);
       const liveG = !wk.final;
-      const wpBar = liveG && a && b && a.winProb != null && b.winProb != null
-        ? `<div class="wp-bar" aria-hidden="true"><span style="width:${(100 * a.winProb / (a.winProb + b.winProb)).toFixed(1)}%"></span></div>` : "";
       const tier = TIER[g.tier] || (g.playoff ? "Playoffs" : "");
+      const pa = liveG && a && b && a.winProb != null && b.winProb != null ? Math.round(100 * a.winProb / (a.winProb + b.winProb)) : null;
+      const bugSide = sd => sd && { team: sd.team, pts: sd.pts, small: sd.proj != null && liveG ? "proj " + fmt(sd.proj) : "", won: winnerId === sd.team, lost: winnerId && winnerId !== sd.team, stars: topStarters(sd, 3, "pts") };
+      const bug = scoreBug({ sides: [bugSide(a), bugSide(b)], status: liveG ? "Live" : "Final", live: liveG, wp: pa != null ? [pa, 100 - pa] : null, wpTitle: "ESPN live win probability" });
       return `<article class="game${g.tier && g.tier !== "NONE" && g.tier !== "WINNERS_BRACKET" ? " consolation" : ""}${g.sides.some(s => isMine(teamById[s.team])) ? " mine" : ""}">
-        <button class="game-btn" data-game="${g.id}" aria-expanded="${isOpen}">${row(a)}${row(b)}
-          ${isOpen ? wpBar : ""}${mondayMath(g, wk) || ""}<div class="game-foot"><span>${tier ? tier + " · " : ""}${liveG ? "In progress" : "Final"}</span><span>${isOpen ? "Hide box score ↑" : "Box score ↓"}</span></div>
+        <button class="game-btn sb-btn" data-game="${g.id}" aria-expanded="${isOpen}">${bug}
+          ${mondayMath(g, wk) || ""}<div class="game-foot"><span>${tier ? tier : liveG ? "Top scorers so far" : "Top scorers"}</span><span>${isOpen ? "Hide box score ↑" : "Box score ↓"}</span></div>
         </button>
         ${a && b ? rxRow(w, "g:" + g.id) + talkRow("w" + w, "g:" + g.id) : ""}
         ${isOpen && a && b ? (() => {
@@ -1448,6 +1477,7 @@
       ${matchupNav("")}
       ${weekStrip(w)}
       ${wk.final ? recapCard(w) : ""}
+      ${topPerformers(wk)}
       ${feedPanel(w)}
       ${thisWeekStrip(w)}
       <div class="games">${games}</div>
@@ -1878,7 +1908,7 @@
         // heads-up on a saved player who's been ruled out
         let warn = "";
         if (!lock && byId[p.id] && byId[p.id].inj === "OUT") warn = `<span class="p3-warn">Ruled out. Swap him before ${esc(kick(p))}.</span>`;
-        return `<div class="p3-slot${lock ? " locked" : ""}${P3.pos === k ? " on" : ""}"><span class="slot ${k}">${k}</span><span class="p3-sn"><b>${esc(p.n)}${injTag(byId[p.id])}</b><span class="team-mgr">${esc(p.team)} ${esc(p.opp)} · ${lock ? "locked 🔒" : esc(kick(p))}${p.proj != null ? ` · proj ${p.proj.toFixed(1)}` : ""}${priceTxt ? " · " + priceTxt : ""}</span>${warn}</span>${pts}
+        return `<div class="p3-slot${lock ? " locked" : ""}${P3.pos === k ? " on" : ""}"><span class="slot ${k}">${k}</span>${gPhoto(p, k)}<span class="p3-sn"><b>${esc(p.n)}${injTag(byId[p.id])}</b><span class="team-mgr">${esc(p.team)} ${esc(p.opp)} · ${lock ? "locked 🔒" : esc(kick(p))}${p.proj != null ? ` · proj ${p.proj.toFixed(1)}` : ""}${priceTxt ? " · " + priceTxt : ""}</span>${warn}</span>${pts}
           ${lock ? "" : `<button type="button" class="linkbtn" data-p3-pos="${k}">Change</button><button type="button" class="linkbtn" data-p3-clear="${k}" aria-label="Remove ${esc(p.n)}">✕</button>`}</div>`;
       };
       const pct = Math.min(100, 100 * spent / T.cap);
@@ -1894,7 +1924,7 @@
         const over = !picked && extra > left, tight = !picked && !over && extra > left - reserve;
         const why = gone ? "played" : lockedSlot(P3.pos) ? "spot locked" : p.inj === "OUT" ? "out" : over ? "over cap" : tight ? "no room left" : "";
         return `<button type="button" class="p3-row${picked ? " on" : ""}" data-p3-pick="${p.id}"${why && !picked ? " disabled" : ""}>
-          <span class="p3-rn"><b>${esc(p.n)}${injTag(p)}</b><span class="team-mgr">${esc(p.team)} ${esc(p.opp)} · ${gone ? "played" : esc(kick(p))}</span></span>
+          ${gPhoto(p, P3.pos)}<span class="p3-rn"><b>${esc(p.n)}${injTag(p)}</b><span class="team-mgr">${esc(p.team)} ${esc(p.opp)} · ${gone ? "played" : esc(kick(p))}</span></span>
           <span class="p3-rp">proj ${p.proj.toFixed(1)}</span><span class="p3-rs">${money(picked && kept(P3.pos) ? P3.saved[P3.pos].sal : p.sal)}${picked && kept(P3.pos) ? "" : move(p)}</span><span class="p3-rw">${picked ? "✓" : why ? esc(why) : "Add"}</span></button>`;
       }).join("");
       game = `<div class="p3-wrap"><div class="p3-lineup">
@@ -1916,7 +1946,7 @@
         if (!x) return `<div class="p3-ep muted"><span class="slot ${k}">${k}</span>none</div>`;
         if (x.hidden) return `<div class="p3-ep muted"><span class="slot ${k}">${k}</span>hidden until kickoff</div>`;
         const p = byId[x.id];
-        return `<div class="p3-ep"><span class="slot ${k}">${k}</span><span class="p3-sn">${esc(x.n || (p ? p.n : "?"))}</span><b>${(x.pts || 0).toFixed(1)}</b></div>`;
+        return `<div class="p3-ep"><span class="slot ${k}">${k}</span>${gPhoto({ id: x.id, n: x.n || (p ? p.n : "?"), team: p && p.team }, k)}<span class="p3-sn">${esc(x.n || (p ? p.n : "?"))}</span><b>${(x.pts || 0).toFixed(1)}</b></div>`;
       }).join("")}</div>`).join("")}</div>`) : "";
     main.innerHTML = head("").replace("</h1>", "</h1>" + intro) + who + msg + game + week + leaderboard;
     const qi = main.querySelector("#p3-q");
@@ -2084,7 +2114,7 @@
         const v = pts[id], hi = T.players.filter(x => pts[x.id] > v).length, lo = hi + T.players.filter(x => pts[x.id] === v).length - 1;
         const d = T.locked ? (i < hi ? hi - i : i > lo ? i - lo : 0) : null;
         const place = hi === lo ? `#${hi + 1}` : `T-${hi + 1}`;
-        return `<div class="rk-row${T.locked ? (d === 0 ? " hit" : d === 1 ? " near" : " miss") : ""}"><span class="rk-n">${i + 1}</span>
+        return `<div class="rk-row${T.locked ? (d === 0 ? " hit" : d === 1 ? " near" : " miss") : ""}"><span class="rk-n">${i + 1}</span>${gPhoto(p)}
           <span class="p3-sn"><b>${esc(p.n)}</b><span class="team-mgr">${esc(p.team)} ${esc(p.opp)} · ${T.locked ? (p.pts != null ? p.pts.toFixed(1) + " pts" : "not played yet") : esc(kickTime(p.at))}</span></span>
           ${T.locked ? `<span class="rk-act">actual ${place}</span>` : `<span class="rk-mv"><button type="button" class="linkbtn" data-rk-up="${i}"${i === 0 ? " disabled" : ""} aria-label="Move ${esc(p.n)} up">↑</button><button type="button" class="linkbtn" data-rk-down="${i}"${i === order.length - 1 ? " disabled" : ""} aria-label="Move ${esc(p.n)} down">↓</button></span>`}</div>`;
       };
@@ -2094,7 +2124,7 @@
           : `<div class="pk-save"><button type="button" class="cta" data-rk="save"${changed || !RK.saved ? "" : " disabled"}>${changed || !RK.saved ? "Save order" : "Saved"}</button></div>`}</div>`;
     }
     if (!RK.ready) // signed out: still show this week's five
-      game = `<div class="panel rk-list"><p class="kicker">This week's five${T.locked ? "" : " · sign in to rank them"}</p>${T.players.map(p => `<div class="rk-row"><span class="slot ${esc(p.pos)}">${esc(p.pos)}</span>
+      game = `<div class="panel rk-list"><p class="kicker">This week's five${T.locked ? "" : " · sign in to rank them"}</p>${T.players.map(p => `<div class="rk-row"><span class="slot ${esc(p.pos)}">${esc(p.pos)}</span>${gPhoto(p)}
         <span class="p3-sn"><b>${esc(p.n)}</b><span class="team-mgr">${esc(p.team)} ${esc(p.opp)} · ${T.locked ? (p.pts != null ? p.pts.toFixed(1) + " pts" : "not played yet") : esc(kickTime(p.at))}</span></span></div>`).join("")}</div>`;
     const msg = RK.msg ? `<p class="note${RK.err ? " live" : ""}">${esc(RK.msg)}</p>` : "";
     const ent = Object.entries(T.entries || {});
@@ -2195,7 +2225,7 @@
       const g = GG.guesses[P.level];
       const opts = P.options.map(o => {
         const cls = !g ? "" : o.id === g.answer ? " right" : o.id === g.guess ? " wrong" : " dim";
-        return `<button type="button" class="gg-opt${cls}" data-gg-guess="${P.level}" data-id="${o.id}"${g || GG.busy ? " disabled" : ""}>${esc(o.n)}${g && o.id === g.answer ? " ✓" : g && o.id === g.guess ? " ✕" : ""}</button>`;
+        return `<button type="button" class="gg-opt${cls}" data-gg-guess="${P.level}" data-id="${o.id}"${g || GG.busy ? " disabled" : ""}>${gPhoto(o, P.pos)}<span>${esc(o.n)}</span>${g && o.id === g.answer ? " ✓" : g && o.id === g.guess ? " ✕" : ""}</button>`;
       }).join("");
       const res = g ? `<p class="gg-res ${g.right ? "pos" : "neg"}">${g.right ? `Got it: <b>${esc(g.name)}</b> · +${(T.pts || {})[P.level] || ""}` : `It was <b>${esc(g.name)}</b>`}</p>` : "";
       return `<article class="gg-card"><div class="gg-h"><span class="gg-lvl ${P.level}">${GG_LABEL[P.level]}</span><span class="slot ${esc(P.pos)}">${esc(P.pos)}</span><span class="team-mgr">${(T.pts || {})[P.level] || ""} pt${(T.pts || {})[P.level] === 1 ? "" : "s"} · weeks 1–${P.through}</span></div>
@@ -3410,7 +3440,7 @@
         const win = !early && a && b && s.started === Math.max(a.started, b.started) && Math.abs(a.started - b.started) >= 5;
         return `<div class="trade-side${win ? " won" : ""}"><div class="mini-team">${logo(t)}<span><div>${esc(t.name)}</div><div class="team-mgr">${esc(t.manager)}</div></span></div>
           <div class="gets">Receives${early ? "" : " · " + s.started.toFixed(1) + " pts started"}</div>
-          ${s.gets.map(p => `<div class="tplayer"><span class="slot ${esc(p.pos)}" style="font-size:11px;font-weight:700">${esc(p.pos || "—")}</span>${esc(p.name)}<span class="muted" style="font-size:12px">${esc(p.team)}</span>${early ? "" : `<span class="muted" style="font-size:12px;margin-left:auto" title="Points scored in the starting lineup after the trade · starts">${(p.started || 0).toFixed(1)} · ${p.starts || 0} st</span>`}</div>`).join("")}</div>`;
+          ${s.gets.map(p => `<div class="tplayer"><span class="slot ${esc(p.pos)}" style="font-size:11px;font-weight:700">${esc(p.pos || "—")}</span>${pPhoto(p)}${esc(p.name)}<span class="muted" style="font-size:12px">${esc(p.team)}</span>${early ? "" : `<span class="muted" style="font-size:12px;margin-left:auto" title="Points scored in the starting lineup after the trade · starts">${(p.started || 0).toFixed(1)} · ${p.starts || 0} st</span>`}</div>`).join("")}</div>`;
       });
       const date = tr.date ? new Date(tr.date).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) : "";
       const when = [date, tr.week ? "Week " + tr.week : ""].filter(Boolean).join(" · ");
@@ -4457,8 +4487,8 @@
         const open = state.openMember === x.id;
         const seasons = open ? `<tr class="sub-row"><td colspan="9"><div class="member-seasons">${x.seasons.slice().reverse().map(s => `
           <a class="ms" href="#/?season=${s.season}">${logoImg(s.logo, s.team)}<span><b>${s.season}</b> · ${esc(s.team)}<br><span class="team-mgr">${s.w}–${s.l}${s.t ? "–" + s.t : ""} · ${s.finish ? finishText(s.finish) : "in progress (#" + s.standing + ")"}</span></span></a>`).join("")}</div></td></tr>` : "";
-        return `<tr class="member-row${open ? " open" : ""}" data-member="${esc(x.id)}" tabindex="0" aria-expanded="${open}">
-          <td class="lead" data-label="Manager"><span class="mname">${esc(x.name)}</span>${x.active ? (x.seasons.length === 1 ? ' <span class="badge new">New</span>' : "") : ' <span class="badge former">Former</span>'}</td>
+        return `<tr class="member-row${open ? " open" : ""}" data-member="${esc(x.id)}">
+          <td class="lead" data-label="Manager"><button type="button" class="mname" aria-expanded="${open}">${esc(x.name)}</button>${x.active ? (x.seasons.length === 1 ? ' <span class="badge new">New</span>' : "") : ' <span class="badge former">Former</span>'}</td>
           <td class="n" data-label="Seasons">${x.seasons.length}</td><td class="n" data-label="Record">${x.w}–${x.l}${x.t ? "–" + x.t : ""}</td><td class="n" data-label="Win %">${(x.pct * 100).toFixed(1)}%</td>
           <td class="n" data-label="Pts/game">${x.ppg.toFixed(1)}</td><td class="n" data-label="Titles">${x.titles ? `<b class="champ">${x.titles}</b>` : "0"}</td>
           <td class="n" data-label="Finals">${x.finals}</td><td class="n" data-label="Playoffs">${x.playoffs}</td><td class="n" data-label="Best">${x.best ? finishText(x.best) : "—"}</td></tr>${seasons}`;
@@ -4853,11 +4883,44 @@
   }
   const recTeamLine = (r, val) => `<div class="rec"><span class="rec-v">${val}</span><span class="rec-who">${logoImg(r.logo, r.team)}<span><b>${esc(r.team)}</b><span class="team-mgr">${owners(r.owners)}</span></span></span>${whenLink(r)}</div>`;
   const recGameLine = (r, val) => `<div class="rec"><span class="rec-v">${val}</span><span class="rec-who"><span><b>${esc(r.winner.team)}</b> ${fmt(r.winPts)} – ${fmt(r.losePts)} <b>${esc(r.loser.team)}</b><span class="team-mgr">${owners(r.winner.owners)} over ${owners(r.loser.owners)}</span></span></span>${whenLink(r)}</div>`;
-  const recPlayerLine = r => `<div class="rec"><span class="rec-v">${fmt(r.pts)}</span><span class="rec-who"><span class="slot ${esc(r.pos)}">${esc(r.pos)}</span><span><b>${esc(r.name)}</b><span class="team-mgr">${esc(r.team)} · ${owners(r.owners)}</span></span></span>${whenLink(r)}</div>`;
+  const recPlayerLine = r => `<div class="rec"><span class="rec-v">${fmt(r.pts)}</span><span class="rec-who"><span class="slot ${esc(r.pos)}">${esc(r.pos)}</span>${r.pos === "D/ST" ? "" : pPhoto({ id: r.pid, name: r.name, pos: r.pos })}<span><b>${esc(r.name)}</b><span class="team-mgr">${esc(r.team)} · ${owners(r.owners)}</span></span></span>${whenLink(r)}</div>`;
+  // Points by week (My team → Schedule): your score each finished week as a bar, the league's median score as a dashed
+  // line. Wins are solid, losses are outlined, and each bar is labeled W/L/T, so the result never rests on color alone.
+  // Each bar links to that week's box score; hover or focus shows the numbers (the schedule list below is the table view).
+  function weekChart(t) {
+    const rows = D.weeks.filter(w => w.final).map(w => {
+      const gm = w.games.find(x => x.sides.some(s => s.team === t.id));
+      if (!gm) return null;
+      const mine = gm.sides.find(s => s.team === t.id), opp = gm.sides.find(s => s.team !== t.id);
+      const win = gm.winner === "HOME" ? gm.sides[0] : gm.winner === "AWAY" ? gm.sides[1] : null;
+      const all = w.games.flatMap(g => g.sides.map(x => x.pts)).sort((a, b) => a - b);
+      const med = all.length % 2 ? all[(all.length - 1) / 2] : (all[all.length / 2 - 1] + all[all.length / 2]) / 2;
+      return { w: w.week, po: w.playoffs, gm: gm.id, pts: mine.pts, opp: opp ? opp.pts : null, oppName: opp ? (teamById[opp.team] || {}).name : "", res: !opp ? "" : win ? (win.team === t.id ? "W" : "L") : "T", med };
+    }).filter(Boolean);
+    if (rows.length < 2) return "";
+    const W = 320, H = 150, top = 10, bot = 34, left = 30, right = 4, ih = H - top - bot;
+    const hi = Math.max(...rows.map(r => Math.max(r.pts, r.med))), tick = hi > 200 ? 100 : 50, max = Math.ceil(hi / tick) * tick, y = v => top + ih - (v / max) * ih;
+    const step = (W - left - right) / rows.length, bw = Math.min(18, step - 4);
+    const ticks = Array.from({ length: max / tick + 1 }, (_, i) => i * tick).map(v => `<g class="wc-tick"><line x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/><text x="${left - 6}" y="${y(v) + 3.5}" text-anchor="end">${Math.round(v)}</text></g>`).join("");
+    const bars = rows.map((r, i) => {
+      const cx = left + step * i + step / 2, x = cx - bw / 2, by = y(r.pts), h = Math.max(2, top + ih - by);
+      const label = `Week ${r.w}${r.po ? " (playoffs)" : ""}: ${r.res === "W" ? "won" : r.res === "L" ? "lost" : r.res === "T" ? "tied" : "scored"} ${fmt(r.pts)}${r.opp != null ? " to " + fmt(r.opp) : ""}${r.oppName ? " against " + r.oppName : ""}. League median ${fmt(r.med)}.`;
+      // a bar rounded only at its top (4px), anchored square on the baseline
+      const rr = Math.min(4, bw / 2, h), path = `M${x},${top + ih} V${by + rr} Q${x},${by} ${x + rr},${by} H${x + bw - rr} Q${x + bw},${by} ${x + bw},${by + rr} V${top + ih} Z`;
+      return `<a class="wc-bar ${r.res === "W" ? "won" : r.res === "L" ? "lost" : "tie"}" href="${href("matchups", { week: r.w, game: r.gm })}" aria-label="${esc(label)}" data-tip="${esc(label)}">
+        <rect class="wc-hit" x="${cx - step / 2}" y="${top}" width="${step}" height="${ih + bot}"/><path d="${path}"/>
+        <line class="wc-med" x1="${cx - step / 2 + 1}" x2="${cx + step / 2 - 1}" y1="${y(r.med)}" y2="${y(r.med)}"/>
+        <text class="wc-res" x="${cx}" y="${H - bot + 14}" text-anchor="middle">${r.res}</text><text class="wc-wk" x="${cx}" y="${H - bot + 27}" text-anchor="middle">${r.po ? "P" : ""}${r.w}</text></a>`;
+    }).join("");
+    const won = rows.filter(r => r.res === "W").length, above = rows.filter(r => r.pts > r.med).length;
+    return `<figure class="wchart"><figcaption><b>Points by week</b> <span class="muted">${won} wins · above the league median ${above} of ${rows.length} weeks</span></figcaption>
+      <div class="wc-legend" aria-hidden="true"><span><i class="sw won"></i>Won</span><span><i class="sw lost"></i>Lost</span><span><i class="sw med"></i>League median</span></div>
+      <div class="wc-wrap"><svg viewBox="0 0 ${W} ${H}" role="group" aria-label="Your points each week, with the league median">${ticks}${bars}</svg><div class="wc-tip" aria-hidden="true"></div></div></figure>`;
+  }
   const recCard = (title, rows) => `<section class="rec-card"><h3>${title}</h3>${rows || '<p class="muted" style="margin:6px 0">None yet.</p>'}</section>`;
   function leagueRecordBook(H) {
     const R = H.records;
-    return `<div class="rec-grid">
+    return `<h2 class="visually-hidden">Record book</h2><div class="rec-grid">
         ${recCard("Highest scores", R.highScores.map(r => recTeamLine(r, fmt(r.pts))).join(""))}
         ${recCard("Lowest scores", R.lowScores.map(r => recTeamLine(r, fmt(r.pts))).join(""))}
         ${recCard("Biggest blowouts", R.blowouts.map(r => recGameLine(r, "+" + r.margin.toFixed(1))).join(""))}
@@ -5006,8 +5069,8 @@
   const closeText = c => c >= 0.8 ? "Toss-up" : c >= 0.5 ? "Close" : "Leaning";
   const lastName = n => /D\/ST$/.test(n) ? n.replace(" D/ST", " D") : n.split(" ").slice(1).join(" ") || n;
   // each player with his projection before his game, his points once it starts (live points stand out while it's on)
-  const plist = (ps, scored, live) => ps.map(p => `${esc(lastName(p.name))} ${!scored ? `<span class="muted">${(p.proj || 0).toFixed(1)}</span>`
-    : live ? `<b class="wg-pts" title="Live points so far${p.proj != null ? ` (projected ${(p.proj || 0).toFixed(1)})` : ""}">${fmt(p.pts)}</b>` : `<span class="muted">${fmt(p.pts)}</span>`}`).join(", ");
+  const plist = (ps, scored, live) => ps.map(p => `<span class="wg-p">${pPhoto(p)}${esc(lastName(p.name))} ${!scored ? `<span class="muted">${(p.proj || 0).toFixed(1)}</span>`
+    : live ? `<b class="wg-pts" title="Live points so far${p.proj != null ? ` (projected ${(p.proj || 0).toFixed(1)})` : ""}">${fmt(p.pts)}</b>` : `<span class="muted">${fmt(p.pts)}</span>`}</span>`).join("");
 
   function renderWatch() {
     const w = matchupWeek(), live = liveWeek(w), fut = isFuture(w);
@@ -5241,12 +5304,12 @@
       return `<div class="me-wk later"><span class="me-wk-n">${po ? "PO" : "Wk"} ${u.week}</span>
         <span class="me-wk-o">${o ? `${logo(o)}<span>${esc(o.name)}</span>` : "Bye"}</span><span class="me-wk-r">${o ? record(o) : ""}</span></div>`;
     }).join("");
-    const schedule = section("Schedule", later ? "Results so far, then who's left (with their records)." : "", `<div class="me-sched">${sched}${later}</div>`);
+    const schedule = section("Schedule", later ? "Results so far, then who's left (with their records)." : "", `${weekChart(t)}<div class="me-sched">${sched}${later}</div>`);
 
     // roster
     const rank = p => cur ? p.rosRank : p.posRank, pts = p => cur ? p.ros : p.seasonPts;
     const roster = section("Roster", cur ? "Rest-of-season rank and projected points." : "Where each player finished.", table([
-      { label: "Player", cell: p => `<span class="tcell"><span class="slot ${esc(POS.includes(p.slot) ? p.slot : p.pos)}" style="font-size:10px;font-weight:700">${esc(p.slot)}</span><span><span class="tname">${esc(p.name)}${cur ? usageChips(p.id) : ""}</span><span class="team-mgr">${esc(p.pos)} · ${esc(p.team)}${p.injury ? " · " + esc(p.injury.replace(/_/g, " ").toLowerCase()) : ""}</span>${cur && practiceText(p.id, true) ? `<span class="pprac">${practiceText(p.id, true)}</span>` : ""}</span></span>` },
+      { label: "Player", cell: p => `<span class="tcell"><span class="slot ${esc(POS.includes(p.slot) ? p.slot : p.pos)}" style="font-size:11px;font-weight:700">${esc(p.slot)}</span>${pPhoto(p)}<span><span class="tname">${esc(p.name)}${cur ? usageChips(p.id) : ""}</span><span class="team-mgr">${esc(p.pos)} · ${esc(p.team)}${p.injury ? " · " + esc(p.injury.replace(/_/g, " ").toLowerCase()) : ""}</span>${cur && practiceText(p.id, true) ? `<span class="pprac">${practiceText(p.id, true)}</span>` : ""}</span></span>` },
       { label: cur ? "ROS rank" : "Finish", num: 1, cell: p => rank(p) ? esc(p.pos) + rank(p) : "—" },
       { label: cur ? "ROS pts" : "Season pts", num: 1, cell: p => pts(p) != null ? Number(pts(p)).toFixed(1) : "—" },
     ], t.roster));
@@ -5351,7 +5414,7 @@
     const drop = costs.length ? costs[0].b : null;
     const pool = FA.filter(f => TRADE_POS.includes(f.pos));
     const tag = f => `${f.waivers ? '<span class="badge">Waivers</span>' : '<span class="badge new">Free agent</span>'}${f.injury ? ` <span class="badge cold">${esc(f.injury.replace(/_/g, " ").toLowerCase())}</span>` : ""}`;
-    const who = f => `<span class="slot ${esc(f.pos)}">${esc(f.pos)}</span><span class="pick-name"><b>${esc(f.name)}</b> ${tag(f)}${usageChips(f.id)}`;
+    const who = f => `<span class="slot ${esc(f.pos)}">${esc(f.pos)}</span>${pPhoto(f)}<span class="pick-name"><b>${esc(f.name)}</b> ${tag(f)}${usageChips(f.id)}`;
     const out = (before, after, pl) => { const gone = [...before.used].filter(id => !after.used.has(id)); const p = pl.find(x => x.id === gone[0]); return p ? p.name : null; };
     // 1. next week
     const thisWeek = pool.map(f => { const after = lineup(mine.concat(f), next); return { f, gain: after.pts - base.pts, over: out(base, after, mine) }; })
@@ -5472,6 +5535,11 @@
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
     ["2026-11-28", [
+      ["Scoreboard matchups", "Matchups → Weekly", "Every matchup is now a score bug: both logos facing off, big scores, a win-chance bar across the card and each side's top three scorers with their photos. Upcoming weeks use the same card with projections.", "#/matchups"],
+      ["Player photos", "Box scores, rosters, Big plays, Watch guide, waiver targets, trades, record book, Games", "Small ESPN headshots (a team logo for a defense) next to player names across the site, including Pick 4, Rank 'em and Guess the graph. A photo that can't load shows the player's initials.", "#/matchups"],
+      ["Top performers", "Matchups → Weekly", "A row of photo cards with the week's 10 best starters across the league, their points and their fantasy team. Your players are outlined; tap one for the box score.", "#/matchups"],
+      ["Points by week", "My team → Schedule", "A chart of your score every finished week against the league median. Wins are solid bars, losses outlined, each labeled W or L. Tap a bar for that week's box score.", "#/myteam"],
+      ["A cleaner, easier-to-read look", "Every page", "Bigger headings, scoreboard-style numbers, and Standings and the Record book as open lists instead of a box per row. Colored text is darker so it's easy to read, labels are in normal case, small text is bigger and every button is easier to tap. Every main page now passes an accessibility check in light mode, dark mode and on phones.", "#/"],
       ["Look ahead on Matchups", "Matchups → Weekly, Watch guide", "The week strip now runs through the last playoff week. Upcoming weeks show their matchups with each team's best projected lineup, projected points and win chance, and a Watch guide preview. Week 15 shows the first-round pairings if the playoffs started today; later rounds wait for results.", "#/matchups"],
       ["Live points in the Watch guide", "Matchups → Watch guide, My team → Your games to watch", "Once a game kicks off, the players in it show their live points (highlighted) instead of their projections, then their final points.", "#/matchups/watch"],
       ["Compact layout for everyone", "Every page", "The compact layout (tighter tables and cards, one-line explanations with ⓘ for the rest) is now the only layout, so the setting is gone.", "#/settings"],
@@ -6117,9 +6185,23 @@
       renderKeepScroll(renderHistory);
     }
   });
+  const wcTip = e => {
+    const bar = e.target.closest && e.target.closest(".wc-bar");
+    const wrap = bar && bar.closest(".wc-wrap");
+    main.querySelectorAll(".wc-tip.on").forEach(t => { if (!wrap || t.parentNode !== wrap) t.classList.remove("on"); });
+    if (!wrap) return;
+    const tip = wrap.querySelector(".wc-tip"), r = bar.querySelector("path").getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+    tip.textContent = bar.dataset.tip;
+    tip.classList.add("on");
+    const x = Math.max(4, Math.min(wr.width - tip.offsetWidth - 4, r.left - wr.left + r.width / 2 - tip.offsetWidth / 2));
+    tip.style.transform = `translate(${x}px, ${Math.max(0, r.top - wr.top - tip.offsetHeight - 8)}px)`;
+  };
+  main.addEventListener("pointerover", wcTip);
+  main.addEventListener("focusin", wcTip);
+  main.addEventListener("pointerleave", () => main.querySelectorAll(".wc-tip.on").forEach(t => t.classList.remove("on")));
   main.addEventListener("keydown", e => {
     const mem = e.target.closest && e.target.closest("[data-member]");
-    if (mem && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); mem.click(); }
+    if (mem && e.target.tagName !== "BUTTON" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); mem.click(); }
   });
   main.addEventListener("input", e => {
     if (e.target.id === "q") {

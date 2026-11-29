@@ -132,33 +132,48 @@ try {
 }
 // ---- report only (never blocks): accessibility of the main pages, and a cold first load on a slow phone
 const report = [];
-const MAIN_PAGES = ["#/", "#/playoffs", "#/playoffs/odds", "#/myteam", "#/matchups", "#/matchups/watch", "#/games", "#/insights", "#/trades", "#/history", "#/settings", "#/whatsnew", "#/glossary"];
+const MAIN_PAGES = ["#/", "#/playoffs", "#/playoffs/odds", "#/myteam", "#/matchups", "#/matchups/watch", "#/matchups/plays", "#/games", "#/insights", "#/trades", "#/history", "#/history/records", "#/settings", "#/whatsnew", "#/glossary"];
+// light and dark on a computer, plus light on a phone (its own layout): colors are checked in both themes (DESIGN.md)
+const A11Y_PASSES = [
+  { label: "light", viewport: { width: 1280, height: 900 }, colorScheme: "light" },
+  { label: "dark", viewport: { width: 1280, height: 900 }, colorScheme: "dark" },
+  { label: "phone", viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true },
+];
 try {
   const axeSrc = await readFile(join(dirname(fileURLToPath(import.meta.url)), "node_modules/axe-core/axe.min.js"), "utf8");
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
-  const page = await ctx.newPage();
-  await page.goto(origin + "/");
-  await page.waitForFunction(() => document.querySelector("#main") && document.querySelector("#main").children.length);
-  await page.addScriptTag({ content: axeSrc });
   const byRule = new Map();
-  for (const h of MAIN_PAGES) {
-    await page.evaluate(x => { location.hash = x; }, h);
-    await page.waitForTimeout(400);
-    const v = await page.evaluate(async () => (await window.axe.run(document, { resultTypes: ["violations"] })).violations
-      .map(x => ({ id: x.id, impact: x.impact, help: x.help, n: x.nodes.length, eg: (x.nodes[0] || {}).target })));
-    for (const x of v) {
-      const r = byRule.get(x.id) || { ...x, n: 0, pages: [] };
-      r.n += x.n; r.pages.push(h); byRule.set(x.id, r);
+  for (const pass of A11Y_PASSES) {
+    const { label, ...opts } = pass;
+    const ctx = await browser.newContext({ ...opts, serviceWorkers: "block" });
+    const page = await ctx.newPage();
+    await page.goto(origin + "/");
+    await page.waitForFunction(() => document.querySelector("#main") && document.querySelector("#main").children.length);
+    await page.evaluate(() => localStorage.setItem("lhq:tour", JSON.stringify({ done: true }))); // the welcome tour would cover every page
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector("#main") && document.querySelector("#main").children.length);
+    await page.addScriptTag({ content: axeSrc });
+    for (const h of MAIN_PAGES) {
+      await page.evaluate(x => { location.hash = x; }, h);
+      await page.waitForTimeout(400);
+      const v = await page.evaluate(async () => (await window.axe.run(document, { resultTypes: ["violations"] })).violations
+        .map(x => ({ id: x.id, impact: x.impact, help: x.help, n: x.nodes.length, eg: (x.nodes[0] || {}).target })));
+      for (const x of v) {
+        const r = byRule.get(x.id) || { ...x, n: 0, pages: [], passes: new Set() };
+        r.n += x.n; if (!r.pages.includes(h)) r.pages.push(h); r.passes.add(label); byRule.set(x.id, r);
+      }
     }
+    await ctx.close();
   }
-  await ctx.close();
   const order = { critical: 0, serious: 1, moderate: 2, minor: 3 };
   const rules = [...byRule.values()].sort((a, b) => (order[a.impact] ?? 4) - (order[b.impact] ?? 4) || b.n - a.n);
-  report.push(`### Accessibility (${MAIN_PAGES.length} main pages, axe-core)`, "");
+  report.push(`### Accessibility (${MAIN_PAGES.length} main pages × ${A11Y_PASSES.map(p => p.label).join(", ")}, axe-core)`, "");
   if (!rules.length) report.push("No issues found.");
   else {
-    report.push(`${rules.length} kinds of issue, ${rules.reduce((x, r) => x + r.n, 0)} spots in all.`, "", "| Impact | Issue | Spots | Pages | Example |", "|---|---|---|---|---|");
-    for (const r of rules) report.push(`| ${r.impact || ""} | ${r.help} (${r.id}) | ${r.n} | ${r.pages.length} | \`${String((r.eg || [])[0] || "").slice(0, 60).replace(/\|/g, "\\|")}\` |`);
+    report.push(`${rules.length} kinds of issue, ${rules.reduce((x, r) => x + r.n, 0)} spots in all.`, "", "| Impact | Issue | Spots | Pages | Where | Example |", "|---|---|---|---|---|---|");
+    for (const r of rules) report.push(`| ${r.impact || ""} | ${r.help} (${r.id}) | ${r.n} | ${r.pages.length} | ${[...r.passes].join(", ")} | \`${String((r.eg || [])[0] || "").slice(0, 60).replace(/\|/g, "\\|")}\` |`);
+    // still never blocks the publish, but serious problems show up as a warning on the Actions run, not only in the summary
+    const serious = rules.filter(r => r.impact === "serious" || r.impact === "critical");
+    if (serious.length) console.log(`::warning::Accessibility: ${serious.map(r => `${r.id} (${r.n})`).join(", ")}; see the run summary`);
   }
 } catch (e) { report.push(`Accessibility scan skipped: ${String(e.message || e).split("\n")[0]}`); }
 
