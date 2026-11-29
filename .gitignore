@@ -11,3 +11,7 @@ worker/.dev.vars
 node_modules/
 package-lock.json
 .site-check-ok
+
+# link preview cards and matchup share pages, drawn on every build (share_cards.mjs)
+site/og/m-*
+site/s/

@@ -38,6 +38,20 @@
     ? `<img class="logo ${cls || ""}" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-ini="${esc(initials(name))}">`
     : `<span class="logo ${cls || ""}">${esc(initials(name))}</span>`;
   const logo = t => logoImg(t.logo, t.name);
+  // The site's one icon set for interface controls (badge emoji stay: they're the badges' art). Line icons on a 24px
+  // grid, 1.75 stroke, drawn in the text color and sized to the text (.ic). Always decorative: the control or a
+  // visually hidden word carries the meaning.
+  const ICONS = {
+    play: '<path d="M7 4.5v15l12-7.5z"/>',
+    lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    calc: '<rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8.5 6.5h7M8.5 11h.01M12 11h.01M15.5 11h.01M8.5 14.5h.01M12 14.5h.01M15.5 14.5v3.5M8.5 18h.01M12 18h.01"/>',
+    smilePlus: '<path d="M21.5 12a9.5 9.5 0 1 1-9.5-9.5"/><path d="M8.5 14.5s1.3 1.8 3.5 1.8 3.5-1.8 3.5-1.8M9 9.5h.01M15 9.5h.01M19 2.5v6M16 5.5h6"/>',
+    chat: '<path d="M20.5 11.5a8.5 8.5 0 0 1-12.3 7.6L3.5 20.5l1.4-4.6A8.5 8.5 0 1 1 20.5 11.5z"/>',
+    check: '<path d="M20 6.5 9.5 17 4 11.5"/>',
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    trophy: '<path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4.5a2.5 2.5 0 0 0 2.5 4M17 6h2.5a2.5 2.5 0 0 1-2.5 4M12 14v3.5M8.5 21h7M9.5 17.5h5"/>',
+  };
+  const ic = name => `<svg class="ic ic-${name}" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
   // A player's ESPN headshot (an NFL defense: its team logo), shrunk by ESPN's image server to ~9 KB instead of ~290 KB.
   // Decorative: the name always sits beside it, so alt="" keeps screen readers from reading the name twice. Fixed size so
   // nothing shifts as photos load; a photo that fails to load turns into the player's initials (the "logo" error handler).
@@ -969,11 +983,11 @@
         <div class="team-mgr">${esc(t.manager)} · ${record(t)}${sd.seed ? ` · #${sd.seed} seed` : ""}</div></div></div>`;
     };
     const score = (sd, r) => !sd ? `<div class="sb-score ${r}"></div>` : `<div class="sb-score ${r}${sd.lost ? " lost" : ""}">
-      <span class="score">${sd.pts == null ? "—" : fmt(sd.pts)}</span>${sd.won ? '<span class="win-tag">W</span>' : ""}${sd.small ? `<small>${sd.small}</small>` : ""}</div>`;
+      <span class="score"${o.key && sd.pts != null ? ` data-tick="${o.key}-${sd.team}" data-v="${sd.pts}"` : ""}>${sd.pts == null ? "—" : fmt(sd.pts)}</span>${sd.won ? '<span class="win-tag">W</span>' : ""}${sd.small ? `<small>${sd.small}</small>` : ""}</div>`;
     const stars = (sd, r) => !sd || !(sd.stars || []).length ? `<div class="sb-stars ${r}"></div>` : `<div class="sb-stars ${r}">${sd.stars.map(p =>
       `<span class="sb-star" title="${esc(p.name)}: ${fmt(p.pts)}">${pPhoto(p)}<span class="sb-star-v"><span class="visually-hidden">${esc(p.name)} </span>${fmt(p.pts)}</span></span>`).join("")}</div>`;
     const wp = o.wp ? `<div class="sb-wp" title="${esc(o.wpTitle || "")}"><span class="sb-wp-n${o.wp[0] >= o.wp[1] ? " fav" : ""}">${o.wp[0]}%</span>
-      <div class="sb-wp-bar" role="img" aria-label="Win chance: ${A ? esc(teamById[A.team].name) : "bye"} ${o.wp[0]}%, ${B ? esc(teamById[B.team].name) : "bye"} ${o.wp[1]}%"><span style="width:${o.wp[0]}%"></span></div>
+      <div class="sb-wp-bar" role="img" aria-label="Win chance: ${A ? esc(teamById[A.team].name) : "bye"} ${o.wp[0]}%, ${B ? esc(teamById[B.team].name) : "bye"} ${o.wp[1]}%"><span class="sb-wp-fill" style="width:${o.wp[0]}%"${o.key ? ` data-tick="${o.key}-wp" data-v="${o.wp[0]}"` : ""}></span></div>
       <span class="sb-wp-n${o.wp[1] > o.wp[0] ? " fav" : ""}">${o.wp[1]}%</span></div>` : "";
     return `<div class="sb">${side(A, "l")}<span class="sb-mid${o.live ? " live" : ""}">${esc(o.status)}</span>${side(B, "r")}
       ${score(A, "l")}<span class="sb-dash" aria-hidden="true">–</span>${score(B, "r")}${wp}${o.stars !== false ? stars(A, "l") + "<span></span>" + stars(B, "r") : ""}</div>`;
@@ -990,6 +1004,34 @@
   }
   const gPhoto = (p, pos) => p ? pPhoto({ id: p.id, name: p.n || p.name, pos: pos || p.pos, team: p.team }) : "";
   const topStarters = (sd, n, by) => (sd.lineup || []).filter(p => p.slot !== "BE" && p.slot !== "IR" && (p[by] || 0) > 0).sort((x, y) => (y[by] || 0) - (x[by] || 0)).slice(0, n).map(p => ({ ...p, pts: p[by] }));
+
+  // Live-score motion: when a refresh changes a score on screen, the number counts up from the old one with a short
+  // highlight, and the win-chance bar slides from its old width. Nothing moves on first load, on finished games, or
+  // for anyone who asked for reduced motion; the final number is always set, even if the tab is in the background.
+  const TICK = new Map(), CALM = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: true };
+  function tickScores() {
+    main.querySelectorAll("[data-tick]").forEach(el => {
+      const k = el.dataset.tick, v = Number(el.dataset.v), old = TICK.get(k);
+      TICK.set(k, v);
+      if (old == null || old === v || !isFinite(v) || CALM.matches) return;
+      if (el.classList.contains("sb-wp-fill")) {
+        el.style.transition = "none"; el.style.width = old + "%"; el.getBoundingClientRect();
+        el.style.transition = ""; el.style.width = v + "%";
+        return;
+      }
+      el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump");
+      const t0 = performance.now(), dur = 900;
+      const step = now => {
+        if (!el.isConnected) return;
+        const f = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - f, 3);
+        el.textContent = fmt(old + (v - old) * e);
+        if (f < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+      setTimeout(() => { el.textContent = fmt(v); }, dur + 60);
+    });
+  }
+  new MutationObserver(() => setTimeout(tickScores, 0)).observe(main, { childList: true });
 
   function boxCol(side, hl, week) {
     const t = teamById[side.team];
@@ -1126,7 +1168,7 @@
   }
   // highlight clip on ESPN for the play, when the worker found one (clips expire after about 2 days)
   const watchLink = e => e.vid && /^https:\/\/www\.espn\.com\//.test(e.vid.u) && !(e.vid.x && Date.now() > e.vid.x)
-    ? ` <a class="play-vid" href="${esc(e.vid.u)}" target="_blank" rel="noopener" aria-label="Watch the highlight on ESPN">▶ Watch</a>` : "";
+    ? ` <a class="play-vid" href="${esc(e.vid.u)}" target="_blank" rel="noopener" aria-label="Watch the highlight on ESPN">${ic("play")}Watch</a>` : "";
   // Links for a big play: that exact play on Real when Real lists it among the game's top plays (matched by player,
   // yards and kind; a passing TD by its catch, only when there's exactly one), otherwise the game on Real, plus ESPN
   // Gamecast. Current week only (the games are this week's).
@@ -1140,7 +1182,7 @@
     const mine = cands.filter(c => c.who === normName(e.name));
     return mine.length ? mine[0].u : null;
   }
-  function playLinks(e) {
+  function playLinks(e, brief) {
     try {
       if (!L.isCurrent || L.over || !e.nfl || (e.week && e.week !== L.currentWeek)) return "";
       const g = (D.nflGames || []).find(x => x.home === e.nfl || x.away === e.nfl);
@@ -1150,17 +1192,18 @@
       const rp = realPlayFor(e, g), pp = !rp && g.realPlayers ? g.realPlayers[normName(e.name)] : null;
       return `<span class="play-links">${rp ? `<a class="play-ext real" href="${esc(rp)}" target="_blank" rel="noopener">This play on Real ↗</a>`
         : pp ? `<a class="play-ext real" href="${esc(pp)}" target="_blank" rel="noopener">His game on Real ↗</a>`
-        : g.real ? `<a class="play-ext" href="${esc(g.real)}" target="_blank" rel="noopener">Game on Real ↗</a>` : ""}<a class="play-ext" href="https://www.espn.com/nfl/game/_/gameId/${encodeURIComponent(g.id)}" target="_blank" rel="noopener">Gamecast ↗</a></span>`;
+        : g.real ? `<a class="play-ext" href="${esc(g.real)}" target="_blank" rel="noopener">Game on Real ↗</a>` : ""}${brief ? "" : `<a class="play-ext" href="https://www.espn.com/nfl/game/_/gameId/${encodeURIComponent(g.id)}" target="_blank" rel="noopener">Gamecast ↗</a>`}</span>`;
     } catch (_) { return ""; }
   }
-  function playLine(e) {
+  function playLine(e, brief) {
+    brief = brief === true;
     const t = teamById[e.team] || { name: "Team " + e.team }, o = teamById[e.opp] || { name: "opponent" };
     const lead = e.score ? e.score[0] - e.score[1] : null;
     const status = lead == null ? "" : Math.abs(lead) < 0.005 ? `ties ${esc(o.name)}` : `${lead > 0 ? "leads" : "trails"} ${esc(o.name)} by ${Math.abs(lead).toFixed(2)}`;
     const when = new Date(e.t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     return `<div class="play${e.starter ? "" : " bench"}"><span class="play-t">${pPhoto({ id: e.pid, name: e.name, pos: e.pos, team: e.nfl })}${when}</span>
       <span class="play-what"><b>${esc(e.name)}</b> <span class="muted">${esc(e.pos)}${e.nfl ? " · " + esc(e.nfl) : ""}</span> · ${esc(e.label)}${e.starter ? "" : ' <span class="muted">(bench)</span>'}${watchLink(e)}
-      <span class="team-mgr">${esc(t.name)}${status ? " " + status : ""}</span>${playLinks(e)}${rxRow(e.week || L.currentWeek, `p:${e.pid}-${e.t}`)}</span>
+      <span class="team-mgr">${esc(t.name)}${status ? " " + status : ""}</span>${playLinks(e, brief)}${brief ? "" : rxRow(e.week || L.currentWeek, `p:${e.pid}-${e.t}`)}</span>
       <span class="play-d ${e.delta >= 0 ? "pos" : "neg"}">${e.delta >= 0 ? "+" : ""}${e.delta.toFixed(2)}</span></div>`;
   }
   function feedPanel(week) {
@@ -1169,7 +1212,7 @@
     const FEED_SHOWN = 5; // newest plays shown here, so the feed doesn't crowd the matchups; the heading opens them all
     const all = href("matchups", {}, "plays");
     return `<section class="feed"><div class="section-head"><div><h2><a class="feed-title" href="${all}">Recent big plays <span aria-hidden="true">›</span></a></h2><p class="sub">Touchdowns, long field goals, turnovers and big gains, newest first. Updated every minute during games.</p></div></div>
-      <div class="plays">${ev.slice(0, FEED_SHOWN).map(playLine).join("")}</div></section>`;
+      <div class="plays">${ev.slice(0, FEED_SHOWN).map(e => playLine(e, true)).join("")}</div></section>`;
   }
 
   // Every big play this week, grouped by fantasy matchup (your matchup first, then the busiest).
@@ -1362,7 +1405,7 @@
     const gap = Math.abs(A.sd.pts - B.sd.pts);
     const names = list => list.map(p => `${esc(p.name)} <span class="muted">${p.pos === "D/ST" ? "" : esc(p.pos) + ", "}avg ${avg(p).toFixed(1)}</span>`).join(" + ");
     let need;
-    if (!behind.left.length) return `<div class="mm" data-mm><div class="mm-h"><span>🔒 Locked up</span></div>
+    if (!behind.left.length) return `<div class="mm" data-mm><div class="mm-h"><span>${ic("lock")}Locked up</span></div>
       <p><b>${esc(behind.t.name)}</b> has nobody left to play, so <b>${esc(ahead.t.name)}</b> has this one won.</p></div>`;
     if (!ahead.left.length) {
       const target = gap + 0.01;
@@ -1375,7 +1418,7 @@
     } else {
       need = `<b>${esc(behind.t.name)}</b> is down <b>${gap.toFixed(2)}</b>: ${names(behind.left)} must outscore ${names(ahead.left)} by more than that.`;
     }
-    return `<div class="mm" data-mm><div class="mm-h"><span>🧮 What it takes</span><span class="mm-wp">${esc(A.t.name)} <b>${chance[0]}%</b> · ${esc(B.t.name)} <b>${chance[1]}%</b></span></div>
+    return `<div class="mm" data-mm><div class="mm-h"><span>${ic("calc")}What it takes</span><span class="mm-wp">${esc(A.t.name)} <b>${chance[0]}%</b> · ${esc(B.t.name)} <b>${chance[1]}%</b></span></div>
       <p>${need}</p><p class="mm-note">Win chances: each player left gets a random game from his own scoring this season, ${N.toLocaleString()} times over.</p></div>`;
   }
 
@@ -1456,7 +1499,7 @@
       const tier = TIER[g.tier] || (g.playoff ? "Playoffs" : "");
       const pa = liveG && a && b && a.winProb != null && b.winProb != null ? Math.round(100 * a.winProb / (a.winProb + b.winProb)) : null;
       const bugSide = sd => sd && { team: sd.team, pts: sd.pts, small: sd.proj != null && liveG ? "proj " + fmt(sd.proj) : "", won: winnerId === sd.team, lost: winnerId && winnerId !== sd.team, stars: topStarters(sd, 3, "pts") };
-      const bug = scoreBug({ sides: [bugSide(a), bugSide(b)], status: liveG ? "Live" : "Final", live: liveG, wp: pa != null ? [pa, 100 - pa] : null, wpTitle: "ESPN live win probability" });
+      const bug = scoreBug({ sides: [bugSide(a), bugSide(b)], status: liveG ? "Live" : "Final", live: liveG, key: liveG ? `g${w}-${g.id}` : null, wp: pa != null ? [pa, 100 - pa] : null, wpTitle: "ESPN live win probability" });
       return `<article class="game${g.tier && g.tier !== "NONE" && g.tier !== "WINNERS_BRACKET" ? " consolation" : ""}${g.sides.some(s => isMine(teamById[s.team])) ? " mine" : ""}">
         <button class="game-btn sb-btn" data-game="${g.id}" aria-expanded="${isOpen}">${bug}
           ${mondayMath(g, wk) || ""}<div class="game-foot"><span>${tier ? tier : liveG ? "Top scorers so far" : "Top scorers"}</span><span>${isOpen ? "Hide box score ↑" : "Box score ↓"}</span></div>
@@ -1758,7 +1801,7 @@
     if (TV.ready && TV.result) {
       quiz = `<div class="tv-score"><b>You got ${TV.score} of 5</b>${TV.score === 5 ? " · perfect week!" : ""}</div><div class="tv-qs">${T.questions.map((q, i) => {
         const r = TV.result[i], right = r.yours === r.answer;
-        return `<div class="tv-q ${right ? "right" : "wrong"}"><div class="tv-q-h"><span class="tv-n">${i + 1}</span><span>${tvLevel(q)}${esc(q.q)}</span><span class="tv-mark">${right ? "✓" : "✗"}</span></div>
+        return `<div class="tv-q ${right ? "right" : "wrong"}"><div class="tv-q-h"><span class="tv-n">${i + 1}</span><span>${tvLevel(q)}${esc(q.q)}</span><span class="tv-mark">${ic(right ? "check" : "x")}<span class="visually-hidden">${right ? "right" : "wrong"}</span></span></div>
           <div class="tv-opts">${q.options.map((o, j) => `<span class="tv-opt${j === r.answer ? " answer" : ""}${j === r.yours && !right ? " picked" : ""}">${esc(o)}</span>`).join("")}</div>
           <p class="note tv-why">${esc(r.why)}</p></div>`;
       }).join("")}</div>`;
@@ -1908,8 +1951,8 @@
         // heads-up on a saved player who's been ruled out
         let warn = "";
         if (!lock && byId[p.id] && byId[p.id].inj === "OUT") warn = `<span class="p3-warn">Ruled out. Swap him before ${esc(kick(p))}.</span>`;
-        return `<div class="p3-slot${lock ? " locked" : ""}${P3.pos === k ? " on" : ""}"><span class="slot ${k}">${k}</span>${gPhoto(p, k)}<span class="p3-sn"><b>${esc(p.n)}${injTag(byId[p.id])}</b><span class="team-mgr">${esc(p.team)} ${esc(p.opp)} · ${lock ? "locked 🔒" : esc(kick(p))}${p.proj != null ? ` · proj ${p.proj.toFixed(1)}` : ""}${priceTxt ? " · " + priceTxt : ""}</span>${warn}</span>${pts}
-          ${lock ? "" : `<button type="button" class="linkbtn" data-p3-pos="${k}">Change</button><button type="button" class="linkbtn" data-p3-clear="${k}" aria-label="Remove ${esc(p.n)}">✕</button>`}</div>`;
+        return `<div class="p3-slot${lock ? " locked" : ""}${P3.pos === k ? " on" : ""}"><span class="slot ${k}">${k}</span>${gPhoto(p, k)}<span class="p3-sn"><b>${esc(p.n)}${injTag(byId[p.id])}</b><span class="team-mgr">${esc(p.team)} ${esc(p.opp)} · ${lock ? "locked " + ic("lock") : esc(kick(p))}${p.proj != null ? ` · proj ${p.proj.toFixed(1)}` : ""}${priceTxt ? " · " + priceTxt : ""}</span>${warn}</span>${pts}
+          ${lock ? "" : `<button type="button" class="linkbtn" data-p3-pos="${k}">Change</button><button type="button" class="linkbtn" data-p3-clear="${k}" aria-label="Remove ${esc(p.n)}">${ic("x")}</button>`}</div>`;
       };
       const pct = Math.min(100, 100 * spent / T.cap);
       const q = P3.q.trim().toLowerCase();
@@ -2225,7 +2268,7 @@
       const g = GG.guesses[P.level];
       const opts = P.options.map(o => {
         const cls = !g ? "" : o.id === g.answer ? " right" : o.id === g.guess ? " wrong" : " dim";
-        return `<button type="button" class="gg-opt${cls}" data-gg-guess="${P.level}" data-id="${o.id}"${g || GG.busy ? " disabled" : ""}>${gPhoto(o, P.pos)}<span>${esc(o.n)}</span>${g && o.id === g.answer ? " ✓" : g && o.id === g.guess ? " ✕" : ""}</button>`;
+        return `<button type="button" class="gg-opt${cls}" data-gg-guess="${P.level}" data-id="${o.id}"${g || GG.busy ? " disabled" : ""}>${gPhoto(o, P.pos)}<span>${esc(o.n)}</span>${g && o.id === g.answer ? `${ic("check")}<span class="visually-hidden">right answer</span>` : g && o.id === g.guess ? `${ic("x")}<span class="visually-hidden">your guess</span>` : ""}</button>`;
       }).join("");
       const res = g ? `<p class="gg-res ${g.right ? "pos" : "neg"}">${g.right ? `Got it: <b>${esc(g.name)}</b> · +${(T.pts || {})[P.level] || ""}` : `It was <b>${esc(g.name)}</b>`}</p>` : "";
       return `<article class="gg-card"><div class="gg-h"><span class="gg-lvl ${P.level}">${GG_LABEL[P.level]}</span><span class="slot ${esc(P.pos)}">${esc(P.pos)}</span><span class="team-mgr">${(T.pts || {})[P.level] || ""} pt${(T.pts || {})[P.level] === 1 ? "" : "s"} · weeks 1–${P.through}</span></div>
@@ -2307,7 +2350,7 @@
           <input data-rx-pin type="password" inputmode="numeric" maxlength="4" placeholder="PIN" aria-label="PIN" autocomplete="off"><button type="button" class="linkbtn" data-rx-go>OK</button></span>`;
     }
     const who = RX.who === week + "|" + item ? `<span class="rx-who">${RX_EMOJI.filter(em => (it[em] || []).length).map(em => `${em} ${esc(it[em].map(nameOfMember).join(", "))}`).join(" · ")}</span>` : "";
-    return `${used.map(btn).join("")}<button type="button" class="rx-add" data-rx-add aria-label="Add a reaction" aria-expanded="${open}">${open ? "×" : "☺+"}</button>${pop}${who}${RX.msg && open ? `<span class="rx-msg">${esc(RX.msg)}</span>` : ""}`;
+    return `${used.map(btn).join("")}<button type="button" class="rx-add" data-rx-add aria-label="Add a reaction" aria-expanded="${open}">${open ? ic("x") : ic("smilePlus")}</button>${pop}${who}${RX.msg && open ? `<span class="rx-msg">${esc(RX.msg)}</span>` : ""}`;
   }
   function rxPaint(week) {
     document.querySelectorAll(`.rx[data-rx-week="${week}"]`).forEach(el => { el.innerHTML = rxInner(week, el.dataset.rxItem); });
@@ -2388,11 +2431,11 @@
     const key = scope + "|" + item, open = TK.open === key;
     const n = posts.length;
     const last = posts[n - 1];
-    const toggle = `<button type="button" class="tk-toggle" data-tk-toggle aria-expanded="${open}">💬 ${n ? `${n} comment${n === 1 ? "" : "s"}` : "Talk trash"}${open ? " ↑" : ""}</button>`;
+    const toggle = `<button type="button" class="tk-toggle" data-tk-toggle aria-expanded="${open}">${ic("chat")}${n ? `${n} comment${n === 1 ? "" : "s"}` : "Talk trash"}${open ? " ↑" : ""}</button>`;
     if (!open) return toggle + (last ? `<span class="tk-peek"><b>${esc(nameOfMember(last.m))}:</b> ${esc(last.x)}</span>` : "");
     const me = PK.member, admin = (TK.admins || []).includes(me);
     const list = posts.map(p => `<li class="tk-post${p.m === me ? " mine" : ""}"><div class="tk-meta"><b>${esc(nameOfMember(p.m))}</b><span class="team-mgr">${pulseAgo(p.t)}</span>
-      ${p.m === me || admin ? `<button type="button" class="tk-del" data-tk-del="${esc(p.id)}" aria-label="Delete this comment" title="Delete">×</button>` : ""}</div><p>${esc(p.x)}</p></li>`).join("");
+      ${p.m === me || admin ? `<button type="button" class="tk-del" data-tk-del="${esc(p.id)}" aria-label="Delete this comment" title="Delete">${ic("x")}</button>` : ""}</div><p>${esc(p.x)}</p></li>`).join("");
     const draft = TK.drafts[key] || "";
     const compose = PK.member && PK.pin
       ? `<div class="tk-compose"><textarea data-tk-text rows="2" maxlength="${TALK_MAX}" placeholder="Say something, ${esc(nameOfMember(me))}…" aria-label="Your comment">${esc(draft)}</textarea>
@@ -3445,13 +3488,86 @@
       const date = tr.date ? new Date(tr.date).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) : "";
       const when = [date, tr.week ? "Week " + tr.week : ""].filter(Boolean).join(" · ");
       return `<article class="trade"><div class="trade-head"><span>${when}</span><span class="trade-head-r">${tr.sides.reduce((n, s) => n + s.gets.length, 0)} players<button type="button" class="share-btn sm" data-share="trade" data-trade="${esc(tr.id)}" aria-label="Share this trade">${SHARE_ICON}</button></span></div>
-        <div class="trade-body">${sides.join(swap)}</div><div class="verdict">${verdict}</div>${talkRow("trades", "t:" + String(tr.id).replace(/[^\w.-]/g, "").slice(0, 40))}</article>`;
+        <div class="trade-body">${sides.join(swap)}</div><div class="verdict">${verdict}</div>${tvRow(tr)}${talkRow("trades", "t:" + String(tr.id).replace(/[^\w.-]/g, "").slice(0, 40))}</article>`;
     }).join("");
+    tvLoad(state.season);
     main.innerHTML = `<div class="section-head"><div><h1>Trade history <span class="pill">${D.trades.length} trades</span></h1>
         ${expl(`Every ${L.season} deal, graded by points scored in the new team's lineup.`, `Every deal that went through in ${L.season}, newest first, graded by points the received players scored in the new team's starting lineup for as long as they stayed. Bench points don't count: a trade only pays off if you play them.`)}</div></div>
       ${subnav("trades", TRADE_TABS, "")}
       <div class="trades">${body || '<div class="empty">No trades this season.</div>'}</div>${D.trades.length > TR_SHOWN.n ? `<div class="tr-more"><button type="button" class="linkbtn" data-tr-more>Show ${Math.min(10, D.trades.length - TR_SHOWN.n)} more trades</button> <span class="muted">${TR_SHOWN.n} of ${D.trades.length} shown</span></div>` : ""}`;
   }
+  // ---------------------------------------------------------------- trade votes
+  // "Who won this trade?" under each trade. Anyone can see the votes; voting needs a claimed team (My team), and
+  // managers can't vote on their own trades. One vote per trade, changeable; tapping your pick again takes it back.
+  const TV2 = { seasons: {}, ask: null, msg: {}, busy: false };
+  async function tvLoad(yr, force) {
+    const have = TV2.seasons[yr];
+    if (!LIVE_API_BASE() || (!force && have && Date.now() - have.at < 60000)) return;
+    TV2.seasons[yr] = { at: Date.now(), items: have ? have.items : {} };
+    const r = await pkApi(`/tradevote?season=${yr}`).catch(() => null);
+    if (!r || r.error) return;
+    TV2.seasons[yr].items = r.items || {};
+    if (state.tab === "trades" && !state.sub && state.season === yr) renderKeepScroll(renderTrades);
+  }
+  function tvRow(tr) {
+    if (!LIVE_API_BASE() || !tr.id || tr.sides.length < 2 || tr.sides.length > 4) return "";
+    const it = ((TV2.seasons[state.season] || {}).items || {})[tr.id] || { v: {} };
+    const votes = Object.entries(it.v || {}), total = votes.length;
+    const mineIn = ME.member && tr.sides.some(sd => ((teamById[sd.team] || {}).owners || []).includes(ME.member));
+    const myVote = ME.member ? (it.v || {})[ME.member] : null;
+    const canVote = !!ME.member && !mineIn;
+    const opts = tr.sides.map(sd => {
+      const t = teamById[sd.team] || { name: "Team " + sd.team };
+      const who = votes.filter(([, v]) => v === sd.team).map(([m]) => m);
+      const pct = total ? Math.round(100 * who.length / total) : 0;
+      return `<button type="button" class="tvote-opt${myVote === sd.team ? " on" : ""}" data-tvote-trade="${esc(tr.id)}" data-tvote-team="${sd.team}"${canVote && !TV2.busy ? "" : " disabled"}
+        aria-pressed="${myVote === sd.team}" title="${esc(who.map(nameOfMember).join(", ") || "No votes yet")}">
+        <span class="tvote-fill" style="width:${pct}%" aria-hidden="true"></span>${logo(t)}<span class="tvote-name">${esc(t.name)}</span>
+        <span class="tvote-n">${total ? `${pct}%` : ""}<small>${who.length} vote${who.length === 1 ? "" : "s"}</small></span></button>`;
+    }).join("");
+    const ask = TV2.ask === tr.id && canVote && !PK.pin
+      ? `<span class="tvote-pin"><input data-tvote-pin type="password" inputmode="numeric" maxlength="4" placeholder="PIN" aria-label="Your PIN" autocomplete="off"><button type="button" class="linkbtn" data-tvote-go="${esc(tr.id)}">Vote</button></span>` : "";
+    const note = !ME.member ? `<a href="#/myteam">Claim your team on My team</a> to vote.`
+      : mineIn ? "You were in this trade, so you can't vote on it."
+      : myVote ? "Your vote is in. Tap it again to take it back." : "Tap a team to vote.";
+    const msg = TV2.msg[tr.id] ? `<span class="tvote-msg">${esc(TV2.msg[tr.id])}</span>` : "";
+    return `<div class="tvote" data-tvote="${esc(tr.id)}"><div class="tvote-q"><b>Who won this trade?</b> <span class="team-mgr">${total ? `${total} vote${total === 1 ? "" : "s"} · ` : ""}${note}</span></div>
+      <div class="tvote-opts">${opts}</div>${ask}${msg}</div>`;
+  }
+  async function tvCast(tradeId, team) {
+    const tr = D.trades.find(x => String(x.id) === tradeId);
+    if (!tr || TV2.busy) return;
+    const yr = state.season, S = TV2.seasons[yr] = TV2.seasons[yr] || { at: 0, items: {} };
+    if (!PK.pin) { TV2.ask = tradeId; TV2.pending = team; TV2.msg[tradeId] = "Enter your PIN to vote."; return renderKeepScroll(renderTrades); }
+    const before = S.items[tradeId];
+    const it = S.items[tradeId] = { teams: tr.sides.map(x => x.team), v: { ...((before || {}).v || {}) } };
+    if (it.v[ME.member] === team) delete it.v[ME.member]; else it.v[ME.member] = team; // show it right away
+    TV2.busy = true; TV2.msg[tradeId] = ""; renderKeepScroll(renderTrades);
+    const r = await pkApi("/tradevote/cast", { member: ME.member, pin: PK.pin, season: yr, trade: tradeId, teams: tr.sides.map(x => x.team), team })
+      .catch(() => ({ error: "Couldn't reach the server. Try again." }));
+    TV2.busy = false;
+    if (r.error) {
+      if (before) S.items[tradeId] = before; else delete S.items[tradeId];
+      TV2.msg[tradeId] = r.error;
+      if (/PIN/.test(r.error)) { PK.pin = ""; TV2.ask = tradeId; TV2.pending = team; }
+    } else { S.items = r.items || {}; S.at = Date.now(); TV2.ask = null; }
+    renderKeepScroll(renderTrades);
+  }
+  main.addEventListener("click", e => {
+    const go = e.target.closest("[data-tvote-go]");
+    if (go) {
+      const pin = (main.querySelector("[data-tvote-pin]") || {}).value || "";
+      if (!/^\d{4}$/.test(pin.trim())) { TV2.msg[go.dataset.tvoteGo] = "Enter your 4-digit PIN."; return renderKeepScroll(renderTrades); }
+      PK.pin = pin.trim(); PK.member = ME.member;
+      return tvCast(go.dataset.tvoteGo, TV2.pending);
+    }
+    const b = e.target.closest("[data-tvote-team]");
+    if (b && !b.disabled) tvCast(b.dataset.tvoteTrade, Number(b.dataset.tvoteTeam));
+  });
+  main.addEventListener("keydown", e => {
+    if (e.key === "Enter" && e.target.matches && e.target.matches("[data-tvote-pin]")) { e.preventDefault(); const g = main.querySelector("[data-tvote-go]"); if (g) g.click(); }
+  });
+
   // Trade history shows the 10 newest; each tap shows 10 more (for this visit)
   const TR_SHOWN = { n: 10, season: null };
   main.addEventListener("click", e => {
@@ -4242,7 +4358,7 @@
       <div class="wr-prog">${slides.map(() => "<span><i></i></span>").join("")}</div>
       <div class="wr-top"><span class="wr-who">${logo(t)}<b>${esc(t.name)}</b><span class="wr-count"></span></span>
         <button type="button" class="share-btn wr-ic" data-share="wrapped" aria-label="Share this slide">${SHARE_ICON}</button>
-        <button type="button" class="wr-ic wr-x" aria-label="Close">✕</button></div>
+        <button type="button" class="wr-ic wr-x" aria-label="Close">${ic("x")}</button></div>
       <div class="wr-stage" aria-live="polite"></div>
       <button type="button" class="wr-tap prev" aria-label="Previous slide"></button><button type="button" class="wr-tap next" aria-label="Next slide"></button>
       <div class="wr-end" hidden><button type="button" class="cta share-btn" data-share="wrapped">${SHARE_ICON}Share my card</button><button type="button" class="cta alt" data-wr="replay">Watch again</button><button type="button" class="linkbtn" data-wr="close">Close</button></div>
@@ -4435,11 +4551,11 @@
     if (!wrReady()) return `<div class="panel wr-soon"><p><b>Your ${L.season} Wrapped arrives the day the championship is decided.</b> Your season as a story: your road through the standings, how it ended, your top 5, your peak, the one that got away, your rivals and more.${yrs.length ? " Until then, relive a past season:" : ""}</p>${picker}</div>`;
     const me = D.teams.find(isMine);
     const order = D.teams.slice().sort((a, b) => (isMine(b) - isMine(a)) || (a.finalRank || 99) - (b.finalRank || 99));
-    const hero = me ? `<div class="wr-hero" style="--wr-bg:${WR_THEMES.night.bg};--wr-hi:${WR_THEMES.night.hi}"><div class="wr-hero-in">${logo(me)}<div><p class="wr-hero-k">${L.season} League Wrapped</p><h2>${esc(me.name)}</h2><p>${finishText(me.finalRank)} · ${record(me)}</p></div></div><button type="button" class="cta" data-wr-play="${me.id}">▶ Watch yours</button></div>`
+    const hero = me ? `<div class="wr-hero" style="--wr-bg:${WR_THEMES.night.bg};--wr-hi:${WR_THEMES.night.hi}"><div class="wr-hero-in">${logo(me)}<div><p class="wr-hero-k">${L.season} League Wrapped</p><h2>${esc(me.name)}</h2><p>${finishText(me.finalRank)} · ${record(me)}</p></div></div><button type="button" class="cta" data-wr-play="${me.id}">${ic("play")}Watch yours</button></div>`
       : `<p class="note">Claim your team on My team and yours shows up first. Or pick any team below.</p>`;
     setTimeout(() => { const pl = Number(state.params.get("play")); const id = pl || (state.params.get("play") === "me" && me ? me.id : 0); if (id && teamById[id] && !WR.el) wrPlay(id); }, 0);
     return section(`${L.season} League Wrapped`, { short: "Every manager's season as a story. Tap through, then share your card.", full: "Built from the season's box scores, every player's time on each team, ESPN's log of every move, and the league's history. Each story picks the slides worth showing for that team. Tap the right side to go on, the left to go back, hold to pause; every slide can be saved or shared as an image." },
-      `<div class="yb-bar">${picker}</div>${hero}<div class="wr-teams">${order.map(t => `<button type="button" class="wr-team${isMine(t) ? " mine" : ""}${t.finalRank === 1 ? " champ" : ""}" data-wr-play="${t.id}">${logo(t)}<span><b>${esc(t.name)}</b><span class="team-mgr">${esc(t.manager)} · ${finishText(t.finalRank)}${t.finalRank === 1 ? " 🏆" : ""}</span></span><span class="wr-go" aria-hidden="true">▶</span></button>`).join("")}</div>`);
+      `<div class="yb-bar">${picker}</div>${hero}<div class="wr-teams">${order.map(t => `<button type="button" class="wr-team${isMine(t) ? " mine" : ""}${t.finalRank === 1 ? " champ" : ""}" data-wr-play="${t.id}">${logo(t)}<span><b>${esc(t.name)}</b><span class="team-mgr">${esc(t.manager)} · ${finishText(t.finalRank)}${t.finalRank === 1 ? ` ${ic("trophy")}<span class="visually-hidden">champion</span>` : ""}</span></span><span class="wr-go" aria-hidden="true">${ic("play")}</span></button>`).join("")}</div>`);
   }
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-wr-play]");
@@ -5535,6 +5651,10 @@
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
     ["2026-11-28", [
+      ["Vote on trades", "Trades → Trade history", "Under every trade: who won it? Tap a team to vote, tap again to take it back. Everyone can see the results; voting needs your team claimed on My team, and managers can't vote on their own trades.", "#/trades"],
+      ["Link previews", "Any link to the site, Share → Copy link", "Links pasted in a group chat now show a picture: the league, the week and the top three. Share on a matchup this week and Copy link gives a link whose preview is that matchup's live score card.", "#/matchups"],
+      ["Moving scores", "Matchups → Weekly", "During games, a score that changes counts up to its new number and the win-chance bar slides, so you can see what just happened. Turned off if your device is set to reduce motion.", "#/matchups"],
+      ["Cleaner icons and a shorter big-plays list", "Every page, Matchups → Weekly", "One set of line icons replaces the emoji used as buttons (reactions, trash talk, locks, play). Recent big plays on Matchups drops the reaction button and the Gamecast link to take less room; the full Big plays tab still has both.", "#/matchups"],
       ["Scoreboard matchups", "Matchups → Weekly", "Every matchup is now a score bug: both logos facing off, big scores, a win-chance bar across the card and each side's top three scorers with their photos. Upcoming weeks use the same card with projections.", "#/matchups"],
       ["Player photos", "Box scores, rosters, Big plays, Watch guide, waiver targets, trades, record book, Games", "Small ESPN headshots (a team logo for a defense) next to player names across the site, including Pick 4, Rank 'em and Guess the graph. A photo that can't load shows the player's initials.", "#/matchups"],
       ["Top performers", "Matchups → Weekly", "A row of photo cards with the week's 10 best starters across the league, their points and their fantasy team. Your players are outlined; tap one for the box score.", "#/matchups"],
@@ -6657,6 +6777,15 @@
     if (navigator.canShare && navigator.canShare({ files: [file] })) acts.push('<button type="button" class="cta" data-act="share">Share…</button>');
     if (navigator.clipboard && window.ClipboardItem) acts.push('<button type="button" class="cta alt" data-act="copy">Copy image</button>');
     acts.push(`<a class="cta alt" data-act="download" href="${url}" download="${name}">Download</a>`);
+    // a link that shows a preview picture in group chats: this week's matchups have their own (drawn every build by
+    // share_cards.mjs); anything else links to the page, which shows the site's card
+    const base = location.href.split("#")[0].replace(/index\.html$/, "");
+    let link = location.href;
+    if (kind === "game" && state.season === IDX.current && Number(el.dataset.week) === L.currentWeek) {
+      const card = `${base}s/m-${el.dataset.week}-${el.dataset.game}.html`;
+      try { if ((await fetch(card, { method: "HEAD", cache: "no-store" })).ok) link = card; } catch (_) { /* offline: plain link */ }
+    }
+    acts.push('<button type="button" class="cta alt" data-act="link">Copy link</button>');
     const box = modal.querySelector(".share-actions");
     box.innerHTML = acts.join("");
     box.addEventListener("click", async e => {
@@ -6665,6 +6794,9 @@
       try {
         if (b.dataset.act === "share") await navigator.share({ files: [file], title: spec.title });
         if (b.dataset.act === "copy") { await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]); b.textContent = "Copied!"; }
+        if (b.dataset.act === "link") {
+          try { await navigator.clipboard.writeText(link); b.textContent = "Link copied"; } catch (_) { prompt("Copy this link:", link); }
+        }
       } catch (_) { /* cancelled */ }
     });
   }
@@ -6886,7 +7018,7 @@
   function tourSteps() {
     const me = ME.member, pushOn = TOUR.push;
     const ios = /iPhone|iPad|iPod/.test(navigator.userAgent), canPush = "PushManager" in window && "serviceWorker" in navigator;
-    const done = txt => `<p class="tour-done"><span aria-hidden="true">✓</span><span>${txt}</span></p>`;
+    const done = txt => `<p class="tour-done">${ic("check")}<span>${txt}</span></p>`;
     return [
       { t: `Welcome to ${esc(IDX.name)}`, b: `<p>This is the league's own site. It's rebuilt from ESPN every few minutes on game days, so scores, standings and playoff odds stay current, and it adds things ESPN doesn't have: luck, power rankings, league history, trash talk and games just for this league.</p><p>Four quick steps get you set up. It takes about a minute.</p>`, next: "Start" },
       { t: "Claim your team", b: me ? done(`You're set up as <b>${esc(memberName(me))}</b>. Your team is highlighted everywhere, and My team is built around it.`)
@@ -6921,7 +7053,7 @@
     if (st.min) {
       if (TOUR.el) { TOUR.el.remove(); TOUR.el = null; document.removeEventListener("keydown", tourKey); }
       if (!TOUR.pill) { TOUR.pill = document.createElement("div"); TOUR.pill.className = "tour-pill"; document.body.appendChild(TOUR.pill); }
-      TOUR.pill.innerHTML = `<button type="button" class="tour-pill-go" data-tour="open">Getting started · step ${i + 1} of ${steps.length} <b>Continue ›</b></button><button type="button" class="tour-pill-x" data-tour="skip" aria-label="End the tour">✕</button>`;
+      TOUR.pill.innerHTML = `<button type="button" class="tour-pill-go" data-tour="open">Getting started · step ${i + 1} of ${steps.length} <b>Continue ›</b></button><button type="button" class="tour-pill-x" data-tour="skip" aria-label="End the tour">${ic("x")}</button>`;
       return;
     }
     if (TOUR.pill) { TOUR.pill.remove(); TOUR.pill = null; }

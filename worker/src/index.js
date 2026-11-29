@@ -139,7 +139,8 @@ async function pickemWeek(env) {
     const gamesOf = w => (d.schedule || []).filter(m => m.matchupPeriodId === w && m.home && m.away)
       .map(m => ({ id: m.id, home: m.home.teamId, away: m.away.teamId }));
     const members = [...new Set((d.teams || []).flatMap(t => t.owners || []))];
-    return { season: yr, week, sp, final, games: gamesOf(week), next: gamesOf(week + 1), members, over: sp > final };
+    const teamOf = Object.fromEntries((d.teams || []).flatMap(t => (t.owners || []).map(o => [o, t.id])));
+    return { season: yr, week, sp, final, games: gamesOf(week), next: gamesOf(week + 1), members, teamOf, over: sp > final };
   });
 }
 
@@ -929,6 +930,36 @@ async function handleReact(req, env, url) {
 }
 
 
+// ---------------------------------------------------------------- trade votes
+// "Who won this trade?" on Trade history. One vote per member per trade (change it any time; voting the same team again
+// takes it back). Managers can't vote on their own trades. One KV value per season:
+// { tradeId: { teams: [team ids], v: { member: team id } } }; the first vote fixes the trade's teams.
+async function handleTradeVote(req, env, url) {
+  if (!env.PICKEM) return json(env, req, { error: "Vote storage isn't set up yet." }, 503);
+  const st = await pickemWeek(env);
+  const body = req.method === "POST" ? await postBody(req) : null;
+  if (req.method === "POST" && !body) return json(env, req, { error: "Bad request" }, 400);
+  const yr = Number(body ? body.season : url.searchParams.get("season")) || st.season;
+  if (!(yr >= 2000 && yr <= st.season)) return json(env, req, { error: "No such season." }, 400);
+  const key = `tradevote:${yr}`;
+  if (req.method === "GET" && url.pathname === "/tradevote") return json(env, req, { season: yr, items: (await env.PICKEM.get(key, "json")) || {} });
+  if (req.method !== "POST" || url.pathname !== "/tradevote/cast") return json(env, req, { error: "Not found" }, 404);
+  const member = String(body.member || ""), trade = String(body.trade || ""), pick = Number(body.team);
+  const teams = [...new Set((body.teams || []).map(Number))].filter(n => Number.isInteger(n) && n > 0 && n < 100);
+  if (!st.members.includes(member)) return json(env, req, { error: "That name isn't in the league." }, 400);
+  if (!/^[\w-]{1,64}$/.test(trade) || teams.length < 2 || teams.length > 4 || !teams.includes(pick)) return json(env, req, { error: "Bad vote." }, 400);
+  if (yr === st.season && teams.includes((st.teamOf || {})[member])) return json(env, req, { error: "You were in this trade, so you can't vote on it." }, 403);
+  const err = await checkPin(env, st.season, member, body.pin);
+  if (err) return json(env, req, { error: err }, 403);
+  const V = (await env.PICKEM.get(key, "json")) || {};
+  const it = V[trade] = V[trade] || { teams, v: {} };
+  if (!it.teams.includes(pick) || it.teams.length !== teams.length || !teams.every(t => it.teams.includes(t))) return json(env, req, { error: "That trade doesn't match." }, 400);
+  if (it.v[member] === pick) delete it.v[member]; else it.v[member] = pick;
+  if (!Object.keys(it.v).length) delete V[trade];
+  await env.PICKEM.put(key, JSON.stringify(V));
+  return json(env, req, { ok: true, season: yr, items: V });
+}
+
 // ---------------------------------------------------------------- trash talk
 // Short comment threads under matchups, weekly recaps and trades (current season), posted as your team with
 // name + PIN. One KV value per week ("w10": matchups and that week's recap) plus one for trades. The author or the
@@ -1410,7 +1441,7 @@ export default {
       try { return await handlePick3(req, env, url); }
       catch (e) { return json(env, req, { error: String(e.message || e) }, 502); }
     }
-    for (const [pre, fn] of [["/rank", handleRank], ["/react", handleReact], ["/pulse", handlePulse], ["/graph", handleGraph], ["/plays", handlePlays], ["/feedback", handleFeedback], ["/push", handlePush], ["/talk", handleTalk]]) {
+    for (const [pre, fn] of [["/rank", handleRank], ["/react", handleReact], ["/pulse", handlePulse], ["/graph", handleGraph], ["/plays", handlePlays], ["/feedback", handleFeedback], ["/push", handlePush], ["/talk", handleTalk], ["/tradevote", handleTradeVote]]) {
       if (url.pathname.startsWith(pre)) {
         try { return await fn(req, env, url); }
         catch (e) { return json(env, req, { error: String(e.message || e) }, 502); }

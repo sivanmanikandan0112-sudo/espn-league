@@ -553,6 +553,23 @@ initials. Accessibility: every text color passes 4.5:1 in light and dark, dimmed
 using opacity, the smallest text is 11 px, tap targets are at least 40 px, focus is always visible, and motion
 respects reduced-motion settings. `check_site.mjs` scans the main pages in light, dark and phone views.
 
+## Trade votes
+
+Under each trade on Trade history: "Who won this trade?" One vote per member per trade, changed or taken back by
+tapping; results (share of votes, count, and who voted on hover) are visible to everyone. Voting needs a claimed team
+(My team) and the PIN; managers in the trade can't vote on it (the worker enforces it for the current season, the site
+for every season). Worker: `GET /tradevote?season=Y`, `POST /tradevote/cast` with member, PIN, season, trade id, the
+trade's team ids and the pick; stored in KV as `tradevote:<season>` (`{ tradeId: { teams, v: { member: team } } }`).
+
+## Link previews
+
+`share_cards.mjs` runs in every build (after the checks, never blocking) and draws with the runner's Chrome:
+`site/og/site.jpg` (league name, week, top three) and `site/og/m-<week>-<id>.jpg` for each matchup this week, plus
+`site/s/m-<week>-<id>.html`, a small page whose preview tags point at that card and which forwards to the matchup. It
+fills in the Open Graph tags between the `<!-- og -->` markers in `index.html`. The Share sheet's **Copy link** uses
+the matchup page for this week's matchups and the plain page link otherwise. A committed `site/og/site.jpg` is the
+fallback if a build can't draw.
+
 ## Games tab
 
 `#/games`: Pick'em (moved from Matchups; old `#/matchups/pickem` links redirect) and **League trivia**

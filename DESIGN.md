@@ -66,13 +66,20 @@ Bench players, finished games and losses are dimmed by switching the text tokens
 - **Lists sit on the page.** Standings and the record book are ruled lists (a 2px ink rule on top, hairlines between rows) rather than a box per row. Keep boxes for things you tap as one unit: matchup cards, panels and tiles.
 - **Status badges** (inj-tag, wg-close, win-tag) are short, uppercase and filled, with white or dark text that passes 4.5:1.
 
+## Icons
+
+One line-icon set for interface controls: `ic(name)` in app.js (play, lock, calculator, smile-plus, chat, check, x,
+trophy), 24px grid, 1.75 stroke, round caps, drawn in `currentColor` and sized to the text (`.ic`). Icons are always
+decorative (`aria-hidden`); the button's label or a visually hidden word says what it means. Badge emoji stay: they
+are the badges' art, not controls.
+
 ## Interaction
 
 - Tap targets are at least 40px. Where a control has to look smaller, a transparent `::after` with `inset: -9px` stretches its tap area.
 - `:focus-visible` draws a 2px outline in `--accent-text` (in `--head-ink` on the masthead).
 - Buttons and pills shrink to `scale(.97)` when pressed, and transitions list exact properties (never `transition: all`).
 - Under `prefers-reduced-motion: reduce`, the press effect and transitions are turned off.
-- Motion is only for answering a person's action. Nothing animates on page load.
+- Motion is only for answering a person's action or showing a live change: a score that changes counts up to its new number with a brief green highlight, and the win-chance bar slides (`tickScores()`). Nothing animates on page load.
 
 ## Checks
 

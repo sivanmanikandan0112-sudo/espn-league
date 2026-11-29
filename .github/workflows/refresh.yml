@@ -79,6 +79,15 @@ jobs:
           path: .site-check-ok
           key: ${{ steps.code.outputs.key }}
 
+      # The pictures group chats show for League HQ links (the site, and each matchup this week). Never blocks: if it
+      # fails, links just show last build's picture (or none).
+      - name: Draw link preview cards
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          npm install --no-save --no-fund --no-audit playwright-core@1.48.2 >/dev/null && node share_cards.mjs \
+            || echo "::warning::Link preview cards skipped this build"
+
       - name: Stamp this deploy's version on the code files
         # index.html loads style.css/app.js with ?v=<commit>, so browsers fetch new code right away,
         # and app.js reloads itself if the data says a newer deploy is out.
