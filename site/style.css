@@ -2192,3 +2192,31 @@ h2 { font-size: 23px; font-stretch: var(--stretch-title); letter-spacing: -.005e
 .sb-score .score { display: inline-block; }
 @media (prefers-reduced-motion: reduce) { .score.bump { animation: none; } }
 .tour-done .ic { align-self: center; }
+
+/* player card: week / season */
+.pc-tabs { display: flex; gap: 6px; margin: 12px 0 10px; padding: 4px; background: var(--surface-2); border-radius: 12px; }
+.pc-tabs button { flex: 1; min-height: 40px; border: 0; border-radius: 9px; background: none; font: inherit; font-weight: 700; font-size: 14px; color: var(--ink-2); cursor: pointer; }
+.pc-tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(10,30,20,.12); }
+.pc-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.pc-tiles > div { display: flex; flex-direction: column; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); min-width: 0; }
+.pc-tiles span { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.pc-tiles b { font-family: Archivo, sans-serif; font-stretch: var(--stretch-score); font-weight: 900; font-size: 22px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.pc-tiles small { font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 420px) { .pc-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.pc-chart { margin: 0 0 10px; }
+.pc-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.pc-tick line { stroke: var(--line); } .pc-tick text, .pc-x { fill: var(--ink-2); font-size: 9px; font-variant-numeric: tabular-nums; }
+.pc-hit { fill: transparent; }
+.pc-bar.start { fill: var(--accent); }
+.pc-bar.bench { fill: var(--surface); stroke: var(--chart-loss); stroke-width: 2; }
+.pc-none { fill: var(--ink-2); font-size: 12px; font-weight: 700; }
+.pc-off { fill: var(--ink-2); font-size: 9px; font-weight: 700; }
+.pc-avg { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 3 2; pointer-events: none; }
+.pc-wk { cursor: pointer; outline: none; }
+.pc-wk:hover .pc-hit, .pc-wk:focus-visible .pc-hit { fill: color-mix(in srgb, var(--ink) 6%, transparent); }
+.pc-wk:focus-visible .pc-hit { stroke: var(--accent-text); stroke-width: 2; }
+.pc-wk.cur .pc-x { fill: var(--ink); font-weight: 800; }
+.pc-detail { margin: 6px 0 0; min-height: 2.6em; font-size: 13px; color: var(--ink-2); }
+.pc-tbl td .team-mgr { display: block; font-size: 11px; }
+.pc-tbl tr.cur td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.pc-tbl tr.bench td:last-child b { color: var(--ink-2); font-weight: 600; }

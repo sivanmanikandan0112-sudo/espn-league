@@ -5676,6 +5676,7 @@
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
     ["2026-11-30", [
+      ["A player's whole season", "Any player card (tap a player in a box score or Top performers)", "Player cards have a season tab: season points, points per game, best week and starts, a bar for every week (solid = started, outlined = bench, off = didn't play) with his average, and a week-by-week table with each stat line. Tap a bar to open that week.", "#/matchups"],
       ["LIVE only while someone's playing", "Matchups → Weekly, link previews", "A matchup's tag says LIVE only while one of its starters is on the field. Before or between games it shows how many starters are still to play (\"3 to play\"), and once everyone is done it says Final, with the count under each card.", "#/matchups"],
     ]],
     ["2026-11-28", [
@@ -6578,7 +6579,61 @@
     return `<span class="stat-game-l">${real ? `<a class="sg-btn sg-real" href="${esc(real)}" target="_blank" rel="noopener">${playerUrl ? "His game on Real" : "Open in Real"} ↗</a>` : ""}<a class="sg-btn" href="https://www.espn.com/nfl/game/_/gameId/${encodeURIComponent(g.id)}" target="_blank" rel="noopener">ESPN Gamecast ↗</a></span>`;
   }
 
-  async function openPlayerStats(pid, week) {
+  // ---------------------------------------------------------------- player card: the whole season
+  // Every week of the season for one player: points, where he was (started or benched for a league team, or not on
+  // one), and his stat line. Points come from the box scores; stat lines from the season's stats file, which only
+  // has weeks he was on a league lineup.
+  async function playerSeason(pid) {
+    let stats = {};
+    try { stats = await loadStats(L.season); } catch (_) { /* points still come from box scores */ }
+    const last = L.over ? D.weeks.length : L.currentWeek;
+    return D.weeks.filter(w => w.week <= last).map(w => {
+      let at = null;
+      w.games.forEach(g => g.sides.forEach(sd => (sd.lineup || []).forEach(x => { if (String(x.id) === String(pid)) at = { x, team: sd.team }; })));
+      const st = stats[w.week + "|" + pid] || null;
+      const pts = at ? at.x.pts : st ? Object.values(st.a).reduce((a, b) => a + b, 0) : null;
+      const status = !at ? "none" : at.x.slot === "BE" || at.x.slot === "IR" ? "bench" : "start";
+      return { week: w.week, pts, status, team: at ? at.team : null, st, final: w.final, played: (!!st && Object.keys(st.r || {}).length > 0) || (pts != null && Math.abs(pts) > 0.01) };
+    });
+  }
+  function seasonPanel(p, rows, curWeek) {
+    const played = rows.filter(r => r.played), total = played.reduce((a, r) => a + r.pts, 0);
+    const avg = played.length ? total / played.length : 0;
+    const best = played.slice().sort((a, b) => b.pts - a.pts)[0];
+    const started = rows.filter(r => r.status === "start").length, onTeam = rows.filter(r => r.status !== "none").length;
+    const tiles = `<div class="pc-tiles">
+      <div><span>Season</span><b>${total.toFixed(1)}</b><small>${played.length} game${played.length === 1 ? "" : "s"}</small></div>
+      <div><span>Per game</span><b>${avg.toFixed(1)}</b><small>pts</small></div>
+      <div><span>Best week</span><b>${best ? best.pts.toFixed(1) : "–"}</b><small>${best ? "week " + best.week : ""}</small></div>
+      <div><span>Started</span><b>${started}</b><small>of ${onTeam} on a team</small></div></div>`;
+    // bars: one per week, on a scale rounded up to the next 10
+    const W = 340, H = 150, top = 12, bot = 28, left = 30, right = 4, ih = H - top - bot;
+    const hi = Math.max(10, ...rows.map(r => r.pts || 0)), max = Math.ceil(hi / 10) * 10;
+    const y = v => top + ih - (Math.max(0, v) / max) * ih, step = (W - left - right) / rows.length, bw = Math.min(18, step - 5);
+    const ticks = [0, max / 2, max].map(v => `<g class="pc-tick"><line x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/><text x="${left - 6}" y="${y(v) + 3.5}" text-anchor="end">${Math.round(v)}</text></g>`).join("");
+    const who = r => r.team ? esc((teamById[r.team] || {}).name || "") : "";
+    const label = r => `Week ${r.week}: ${r.status === "none" ? "not on a league team" : !r.played ? `didn't play (bye or out), ${r.status === "bench" ? "on the bench for" : "in the lineup for"} ${who(r)}` : `${r.pts.toFixed(1)} pts, ${r.status === "bench" ? "on the bench for" : "started for"} ${who(r)}`}${r.st ? ". " + statLine(p.pos, r.st.r) : ""}`;
+    const bars = rows.map((r, i) => {
+      const cx = left + step * i + step / 2, x = cx - bw / 2;
+      const body = r.status === "none" || r.pts == null ? `<text class="pc-none" x="${cx}" y="${top + ih - 3}" text-anchor="middle">–</text>`
+        : !r.played ? `<text class="pc-off" x="${cx}" y="${top + ih - 3}" text-anchor="middle">off</text>`
+        : (() => { const by = y(r.pts), h = Math.max(2, top + ih - by), rr = Math.min(4, bw / 2, h);
+          return `<path class="pc-bar ${r.status}" d="M${x},${top + ih} V${by + rr} Q${x},${by} ${x + rr},${by} H${x + bw - rr} Q${x + bw},${by} ${x + bw},${by + rr} V${top + ih} Z"/>`; })();
+      return `<g class="pc-wk${r.week === curWeek ? " cur" : ""}" tabindex="0" role="button" data-pc-week="${r.week}" data-pc-open="${r.status !== "none" ? 1 : 0}" aria-label="${esc(label(r))}" data-tip="${esc(label(r))}">
+        <rect class="pc-hit" x="${cx - step / 2}" y="${top}" width="${step}" height="${ih + bot}"/>${body}
+        <text class="pc-x" x="${cx}" y="${H - 9}" text-anchor="middle">${r.week}</text></g>`;
+    }).join("");
+    const avgLine = played.length ? `<line class="pc-avg" x1="${left}" x2="${W - right}" y1="${y(avg)}" y2="${y(avg)}"/>` : "";
+    const chart = `<figure class="pc-chart"><div class="wc-legend" aria-hidden="true"><span><i class="sw won"></i>Started</span><span><i class="sw lost"></i>Bench</span><span><i class="sw med"></i>His average</span><span>– not on a team</span></div>
+      <svg viewBox="0 0 ${W} ${H}" role="group" aria-label="${esc(p.name)}'s points each week">${ticks}${bars}${avgLine}</svg>
+      <p class="pc-detail" aria-hidden="true">Tap a week to open it.</p></figure>`;
+    const table = `<table class="stat-tbl pc-tbl"><thead><tr><th>Wk</th><th>Stat line</th><th class="n">Pts</th></tr></thead><tbody>${rows.slice().reverse().map(r =>
+      `<tr class="${r.status}${r.week === curWeek ? " cur" : ""}"><td>${r.week}</td><td>${r.status === "none" ? '<span class="muted">Not on a league team</span>' : `${r.st ? esc(statLine(p.pos, r.st.r)) || "No stats" : r.played ? "" : '<span class="muted">Didn\'t play (bye or out)</span>'}<span class="team-mgr">${r.status === "bench" ? "Bench" : "Started"} · ${who(r)}</span>`}</td>
+        <td class="n"><b>${r.pts != null && r.status !== "none" ? r.pts.toFixed(1) : "–"}</b></td></tr>`).join("")}</tbody></table>`;
+    return tiles + chart + table + `<p class="note">Points from this league's box scores, so they count only weeks he was on a league team.</p>`;
+  }
+
+  async function openPlayerStats(pid, week, seasonFirst) {
     const wk = D.weeks.find(x => x.week === week);
     let p = null, team = null;
     (wk ? wk.games : []).forEach(g => g.sides.forEach(sd => sd.lineup.forEach(x => { if (String(x.id) === String(pid)) { p = x; team = sd.team; } })));
@@ -6589,7 +6644,12 @@
       <div class="stat-head"><span class="slot ${esc(p.pos)}">${esc(p.pos)}</span><div style="min-width:0"><div class="stat-name">${esc(p.name)}</div>
       <div class="team-mgr">${esc(p.team)} · Week ${week}${L.season !== IDX.current ? ", " + L.season : ""} · ${esc((teamById[team] || {}).name || "")}${p.slot === "BE" || p.slot === "IR" ? " (bench)" : ""}</div></div>
       <div class="stat-pts">${fmt(p.pts)}<small>fantasy pts</small></div></div>
-      ${gameLinks(p, week)}${(() => { const h = inGameNews(p.id, week); return h ? `<div class="stat-hurt ${h.s}"><b>${h.s === "hurt" ? "Left the game" : "Back in the game"}</b> · ${esc(h.h)} <span class="muted">${new Date(h.t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span></div>` : ""; })()}<div class="stat-body"><div class="empty">Loading stats…</div></div>${usagePanel(p.id)}
+      <div class="pc-tabs" role="tablist" aria-label="Stats to show">
+        <button type="button" role="tab" id="pc-t-week" aria-controls="pc-week" aria-selected="${seasonFirst ? "false" : "true"}" tabindex="${seasonFirst ? -1 : 0}" data-pc-tab="week">Week ${week}</button>
+        <button type="button" role="tab" id="pc-t-season" aria-controls="pc-season" aria-selected="${seasonFirst ? "true" : "false"}" tabindex="${seasonFirst ? 0 : -1}" data-pc-tab="season">${L.season} season</button></div>
+      <div id="pc-week" role="tabpanel" aria-labelledby="pc-t-week"${seasonFirst ? " hidden" : ""}>
+      ${gameLinks(p, week)}${(() => { const h = inGameNews(p.id, week); return h ? `<div class="stat-hurt ${h.s}"><b>${h.s === "hurt" ? "Left the game" : "Back in the game"}</b> · ${esc(h.h)} <span class="muted">${new Date(h.t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span></div>` : ""; })()}<div class="stat-body"><div class="empty">Loading stats…</div></div>${usagePanel(p.id)}</div>
+      <div id="pc-season" role="tabpanel" aria-labelledby="pc-t-season"${seasonFirst ? "" : " hidden"}><div class="empty">Loading the season…</div></div>
       <div class="stat-actions"><a class="cta stat-cmp" href="${href("trades", { a: p.id }, "compare")}">Compare with…</a>
         <a class="linkbtn" href="${href("history", { player: p.id }, "players")}">League history ›</a></div>
       <button type="button" class="linkbtn share-close">Close</button></div>`;
@@ -6598,6 +6658,35 @@
     const onKey = e => { if (e.key === "Escape") close(); };
     document.addEventListener("keydown", onKey);
     sheet.addEventListener("click", e => { if (e.target === sheet || e.target.closest(".share-close") || e.target.closest(".stat-actions a")) close(); });
+    let seasonDone = false;
+    const showTab = async which => {
+      sheet.querySelectorAll("[data-pc-tab]").forEach(b => { const on = b.dataset.pcTab === which; b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1; });
+      sheet.querySelector("#pc-week").hidden = which !== "week";
+      const box = sheet.querySelector("#pc-season");
+      box.hidden = which !== "season";
+      if (which === "season" && !seasonDone) { seasonDone = true; box.innerHTML = seasonPanel(p, await playerSeason(pid), week); }
+    };
+    sheet.addEventListener("click", e => {
+      const t = e.target.closest("[data-pc-tab]");
+      if (t) return showTab(t.dataset.pcTab);
+      const b = e.target.closest("[data-pc-week]");
+      if (b && b.dataset.pcOpen === "1" && Number(b.dataset.pcWeek) !== week) { close(); openPlayerStats(pid, Number(b.dataset.pcWeek)); }
+      else if (b && Number(b.dataset.pcWeek) === week) showTab("week");
+    });
+    sheet.addEventListener("keydown", e => {
+      const t = e.target.closest && e.target.closest("[data-pc-tab]");
+      if (t && (e.key === "ArrowRight" || e.key === "ArrowLeft")) { const other = sheet.querySelector(`[data-pc-tab="${t.dataset.pcTab === "week" ? "season" : "week"}"]`); other.focus(); showTab(other.dataset.pcTab); }
+      const b = e.target.closest && e.target.closest("[data-pc-week]");
+      if (b && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); b.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+    });
+    const detail = e => {
+      const b = e.target.closest && e.target.closest("[data-pc-week]");
+      const d = sheet.querySelector(".pc-detail");
+      if (b && d) d.textContent = b.dataset.tip;
+    };
+    sheet.addEventListener("pointerover", detail);
+    sheet.addEventListener("focusin", detail);
+    if (seasonFirst) showTab("season");
     let st = null;
     try { st = (await loadStats(L.season))[week + "|" + pid]; } catch (_) { /* shown below */ }
     const body = sheet.querySelector(".stat-body");
