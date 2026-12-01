@@ -395,9 +395,11 @@ def player_pool(season, rostered=None):
     scoring, close to the league's), with who's rostered taken from the league's own rosters."""
     filt = json.dumps({"players": {"filterSlotIds": {"value": [0, 2, 4, 6, 16, 17]}, "limit": 1000,
                                    "sortPercOwned": {"sortPriority": 1, "sortAsc": False}}})
-    pool = fetch(season, params=[("view", "kona_player_info")], headers={"X-Fantasy-Filter": filt}).get("players", [])
+    raw = fetch(season, params=[("view", "kona_player_info")], headers={"X-Fantasy-Filter": filt}).get("players", [])
+    pool = [e for e in raw if e.get("player")]
     POOL_SOURCE[season] = "league"
-    if not pool:
+    if len(pool) < 50:  # empty, or entries without player details
+        print("  player pool: league list gave %d entries, %d with player details" % (len(raw), len(pool)), flush=True)
         try:
             url = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/%d/segments/0/leaguedefaults/3?view=kona_player_info" % season
             req = urllib.request.Request(url, headers={"X-Fantasy-Filter": filt, "User-Agent": "Mozilla/5.0"})
