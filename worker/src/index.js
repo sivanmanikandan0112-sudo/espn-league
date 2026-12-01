@@ -718,7 +718,12 @@ async function handleGraph(req, env, url) {
   if (req.method === "POST" && !body) return json(env, req, { error: "Bad request" }, 400);
   const board = (await env.PICKEM.get(`graph-board:${st.season}`, "json")) || {};
   if (st.over) return json(env, req, { season: st.season, over: true, board });
-  const quiz = await graphQuiz(env, st);
+  let quiz;
+  try { quiz = await graphQuiz(env, st); }
+  catch (e) { // graphs not ready yet (last week's stats aren't final): still show the season leaderboard
+    if (req.method === "GET") return json(env, req, { season: st.season, week: st.week, waiting: String(e.message || e), board });
+    throw e;
+  }
   const aKey = `graph-a:${st.season}:${st.week}`;
   const A = (await env.PICKEM.get(aKey, "json")) || {};
   const ansOf = lvl => quiz.puzzles.find(p => p.level === lvl);

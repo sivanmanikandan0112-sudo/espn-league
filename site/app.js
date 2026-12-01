@@ -2410,7 +2410,8 @@
   }
   function graphView() {
     const T = GG.data;
-    if (!T || T.error) { main.innerHTML = gameHead("graph", "Guess the graph") + `<div class="empty">${esc((T && T.error) || "Couldn't load Guess the graph.")} <button type="button" class="linkbtn" data-gg="reload">Try again</button></div>`; return; }
+    const retry = msg => `<div class="empty">${esc(msg)} <button type="button" class="linkbtn" data-gg="reload">Try again</button></div>`;
+    if (!T || T.error) { main.innerHTML = gameHead("graph", "Guess the graph") + retry((T && T.error) || "Couldn't load Guess the graph."); return; }
     const B = T.board || {};
     const leaders = Object.entries(B).map(([m, r]) => ({ m, ...r })).sort((a, b) => b.total - a.total || b.right - a.right);
     const leaderboard = leaders.length ? section("Season leaderboard", "Easy 1 point, Medium 2, Hard 3.", table([
@@ -2420,6 +2421,7 @@
       { label: "Weeks played", num: 1, cell: r => Object.keys(r.weeks || {}).length || "—" },
     ], leaders)) : "";
     if (T.over) { main.innerHTML = gameHead("graph", "Guess the graph", '<p class="sub">The season is over. Back next season.</p>') + leaderboard; return; }
+    if (T.waiting) { main.innerHTML = gameHead("graph", "Guess the graph") + retry(T.waiting) + leaderboard; return; } // this week's graphs not made yet
     const intro = expl("Whose season is this? Each bar is one week's fantasy points. Three graphs a week: Easy, Medium and Hard.",
       `Each graph is one player's fantasy points (our scoring) in every completed week this season, with his position but not his team. Pick him from four names. <b>Easy</b> is one of the top players at his position against three much lower scorers; <b>Medium</b> is a top-16 player against players ranked near him; <b>Hard</b> is a deeper player against the three whose season totals are closest to his. One guess each, worth 1, 2 and 3 points. A dash is a week he didn't play (bye or injury); the dashed line is his average. New graphs every week, and no player is the answer twice in a season.`, "graph");
     const card = P => {
