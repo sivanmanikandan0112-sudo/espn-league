@@ -5810,6 +5810,7 @@
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
     ["2026-12-01", [
+      ["Opponent and kickoff on player cards", "Any player card", "A player's week shows who his NFL team played and when (\"DAL vs PHI · Thu 3:30 PM\", in your time zone), and the season tab lists it for every week.", "#/matchups"],
       ["Free-agent weeks on season cards", "Any player card → season tab", "A player's season now shows every week he played, not just weeks on a league team. Bars are solid when he started, outlined on a bench, and striped when he was a free agent, so a waiver pickup's whole season is there.", "#/matchups"],
       ["Smarter projected lineups", "Matchups → future weeks", "Future weeks use ESPN's projection for that exact week, so players on bye (kickers and defenses too) sit out. If a team has nobody healthy for a spot, the best free agent projected that week fills it, tagged \"free agent\"; if there's none, the spot shows empty.", "#/matchups"],
       ["Monday night comebacks and nail-biters", "History → Record book", "Two new records: the biggest deficits overcome on Monday night (who was behind going into it, and by how much), and the highest-scoring games decided by 3 points or less. Your record book has your own.", "#/history/records"],
@@ -6734,6 +6735,14 @@
   // Every week of the season for one player: points, where he was (started or benched for a league team, or a free
   // agent), and his stat line. Points come from the box scores; stat lines from the season's stats file, which has
   // his league-lineup weeks and, for players on a league roster now, the weeks he was a free agent (marked f).
+  // his NFL game that week: opponent and kickoff ("vs NYG · Sun 12:00 PM", in the viewer's time zone); "" for a bye
+  // or when the schedule isn't known
+  const nflOpp = (team, week) => {
+    const g = ((D.nflOpp || {})[team] || {})[String(week)];
+    if (!g) return "";
+    const [opp, at] = Array.isArray(g) ? g : [g, 0];
+    return at ? `${opp} · ${new Date(at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : opp;
+  };
   async function playerSeason(pid) {
     let stats = {};
     try { stats = await loadStats(L.season); } catch (_) { /* points still come from box scores */ }
@@ -6765,7 +6774,8 @@
     const y = v => top + ih - (Math.max(0, v) / max) * ih, step = (W - left - right) / rows.length, bw = Math.min(18, step - 5);
     const ticks = [0, max / 2, max].map(v => `<g class="pc-tick"><line x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/><text x="${left - 6}" y="${y(v) + 3.5}" text-anchor="end">${Math.round(v)}</text></g>`).join("");
     const who = r => r.team ? esc((teamById[r.team] || {}).name || "") : "";
-    const label = r => `Week ${r.week}: ${r.status === "none" ? noneText : r.status === "fa" ? (r.played ? `${r.pts.toFixed(1)} pts as a free agent (not on a league team)` : "didn't play, a free agent")
+    const oppTxt = r => nflOpp(p.team, r.week);
+    const label = r => `Week ${r.week}${oppTxt(r) ? " " + oppTxt(r) : ""}: ${r.status === "none" ? noneText : r.status === "fa" ? (r.played ? `${r.pts.toFixed(1)} pts as a free agent (not on a league team)` : "didn't play, a free agent")
       : !r.played ? `didn't play (bye or out), ${r.status === "bench" ? "on the bench for" : "in the lineup for"} ${who(r)}` : `${r.pts.toFixed(1)} pts, ${r.status === "bench" ? "on the bench for" : "started for"} ${who(r)}`}${r.st && r.played ? ". " + statLine(p.pos, r.st.r) : ""}`;
     const bars = rows.map((r, i) => {
       const cx = left + step * i + step / 2, x = cx - bw / 2;
@@ -6783,7 +6793,7 @@
       <p class="pc-detail" aria-hidden="true">Tap a week to open it.</p></figure>`;
     const table = `<table class="stat-tbl pc-tbl"><thead><tr><th>Wk</th><th>Stat line</th><th class="n">Pts</th></tr></thead><tbody>${rows.slice().reverse().map(r =>
       `<tr class="${r.status}${r.week === curWeek ? " cur" : ""}"><td>${r.week}</td><td>${r.status === "none" ? `<span class="muted">${anyFa ? "No game (bye)" : "Not on a league team"}</span>`
-        : r.status === "fa" ? `${r.played && r.st ? esc(statLine(p.pos, r.st.r)) || "No stats" : '<span class="muted">Didn\'t play</span>'}<span class="team-mgr">Free agent</span>` : `${r.st ? esc(statLine(p.pos, r.st.r)) || "No stats" : r.played ? "" : '<span class="muted">Didn\'t play (bye or out)</span>'}<span class="team-mgr">${r.status === "bench" ? "Bench" : "Started"} · ${who(r)}</span>`}</td>
+        : r.status === "fa" ? `${r.played && r.st ? esc(statLine(p.pos, r.st.r)) || "No stats" : '<span class="muted">Didn\'t play</span>'}<span class="team-mgr">${oppTxt(r) ? esc(oppTxt(r)) + " · " : ""}Free agent</span>` : `${r.st ? esc(statLine(p.pos, r.st.r)) || "No stats" : r.played ? "" : '<span class="muted">Didn\'t play (bye or out)</span>'}<span class="team-mgr">${oppTxt(r) ? esc(oppTxt(r)) + " · " : ""}${r.status === "bench" ? "Bench" : "Started"} · ${who(r)}</span>`}</td>
         <td class="n"><b>${r.pts != null && r.status !== "none" ? r.pts.toFixed(1) : "–"}</b></td></tr>`).join("")}</tbody></table>`;
     return tiles + chart + table + `<p class="note">Points in this league's scoring. Weeks on a league team come from its box scores; free-agent weeks${anyFa ? "" : " (shown for players on a league roster now)"} from his stat line that week.</p>`;
   }
@@ -6797,7 +6807,7 @@
     sheet.className = "share-modal stat-modal";
     sheet.innerHTML = `<div class="share-sheet stat-sheet" role="dialog" aria-modal="true" aria-label="${esc(p.name)} stat line">
       <div class="stat-head"><span class="slot ${esc(p.pos)}">${esc(p.pos)}</span><div style="min-width:0"><div class="stat-name">${esc(p.name)}</div>
-      <div class="team-mgr">${esc(p.team)} · Week ${week}${L.season !== IDX.current ? ", " + L.season : ""} · ${esc((teamById[team] || {}).name || "")}${p.slot === "BE" || p.slot === "IR" ? " (bench)" : ""}</div></div>
+      <div class="team-mgr">${esc(p.team)}${nflOpp(p.team, week) ? " " + esc(nflOpp(p.team, week)) : ""} · Week ${week}${L.season !== IDX.current ? ", " + L.season : ""} · ${esc((teamById[team] || {}).name || "")}${p.slot === "BE" || p.slot === "IR" ? " (bench)" : ""}</div></div>
       <div class="stat-pts">${fmt(p.pts)}<small>fantasy pts</small></div></div>
       <div class="pc-tabs" role="tablist" aria-label="Stats to show">
         <button type="button" role="tab" id="pc-t-week" aria-controls="pc-week" aria-selected="${seasonFirst ? "false" : "true"}" tabindex="${seasonFirst ? -1 : 0}" data-pc-tab="week">Week ${week}</button>

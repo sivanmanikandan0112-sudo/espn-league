@@ -104,6 +104,20 @@ def opponents(season):
     return out
 
 
+def opponent_games(season):
+    """NFL team abbreviation -> {week: ["vs NYG" / "@ DAL", kickoff in ms]} for every scheduled game (player cards)."""
+    out = {}
+    for t in pro_teams(season):
+        if t["id"] not in PRO:
+            continue
+        for wk, games in (t.get("proGamesByScoringPeriod") or {}).items():
+            for g in games:
+                home = g.get("homeProTeamId") == t["id"]
+                opp = g.get("awayProTeamId") if home else g.get("homeProTeamId")
+                out.setdefault(PRO[t["id"]], {})[str(wk)] = [("vs " if home else "@ ") + PRO.get(opp, "?"), g.get("date") or 0]
+    return out
+
+
 def week_over(season, week, now=None):
     """True once every NFL game of this week is over: 6 hours after its last kickoff (the worker's games use the same
     rule to move on to the next week)."""
@@ -739,6 +753,10 @@ def build_season(season, is_current, names):
                      for m in main.get("schedule", []) if not over and m["matchupPeriodId"] > current_week],
         "_stats": player_stats,
     }
+    try:  # NFL opponent and kickoff each week (player cards: "vs NYG · Sun 12:00 PM"), by team abbreviation
+        data["nflOpp"] = opponent_games(season)
+    except Exception as e:  # noqa: BLE001 - optional
+        print("  NFL opponents skipped (%s)" % e, flush=True)
     if is_current and not over:
         try:
             off_lineup_weeks(season, {r["id"] for t in teams.values() for r in t["roster"]}, player_stats, on_lineup, latest)
