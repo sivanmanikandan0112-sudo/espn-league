@@ -4118,18 +4118,6 @@
         reveal: `${mvp.name}: ${f1(mvp.pts)} points, ${Math.round(100 * mvp.pts / Math.max(1, all))}% of everything you scored.`, face: mvp, stats: starterTiles(mvp) });
     }
     if (ranked.length >= 3) add({ key: "top5", theme: "brand", kicker: "Your top players", big: "Your top 5", top5: ranked.slice(0, 5).map(p => ({ ...p, share: Math.round(100 * p.pts / Math.max(1, all)) })) });
-    // this or that: the two players (after the MVP, top 8) closest in points, ideally at different positions
-    {
-      const pool = ranked.slice(1, 8), pairs = [];
-      pool.forEach((a, i) => pool.slice(i + 1).forEach(b => pairs.push([a, b, Math.abs(a.pts - b.pts) / Math.max(a.pts, b.pts) + (a.pos === b.pos ? 0.04 : 0)])));
-      const pr = pairs.sort((x, y) => x[2] - y[2])[0];
-      if (pr && pr[2] < 0.25) {
-        const [a, b] = rand() < 0.5 ? [pr[0], pr[1]] : [pr[1], pr[0]], win = a.pts >= b.pts ? a : b, lose = win === a ? b : a;
-        add({ key: "duel", theme: "coral", kicker: "This or that", big: "Who scored more for you?", quiz: { options: [a, b], answer: win.id, duel: true }, face: win,
-          reveal: `${win.name}, by ${f1(win.pts - lose.pts)}: ${f1(win.pts)} to ${f1(lose.pts)}${win.starts !== lose.starts ? `, in ${win.starts} starts to ${lose.starts}` : ""}.`,
-          stats: [[f1(win.pts / Math.max(1, win.starts)), `${win.name.split(" ").slice(-1)[0]} per start`], [f1(lose.pts / Math.max(1, lose.starts)), `${lose.name.split(" ").slice(-1)[0]} per start`], [win.best.toFixed(1), `${win.name.split(" ").slice(-1)[0]}'s best game`]] });
-      }
-    }
 
     // 6. peak and valley
     {
@@ -4554,7 +4542,7 @@
   async function drawSlide(spec) {
     try { await Promise.all(["900 40px Archivo", "800 40px Archivo", "600 20px Inter", "700 20px Inter"].map(f => document.fonts.load(f))); } catch (_) { /* system fonts */ }
     let s = spec.slide;
-    if (s.quiz) s = { key: s.key, theme: s.theme, kicker: s.quiz.duel ? "This or that" : "Your MVP", big: s.face.name, line: s.reveal, face: s.face };
+    if (s.quiz) s = { key: s.key, theme: s.theme, kicker: "Your MVP", big: s.face.name, line: s.reveal, face: s.face };
     else if (s.slider) s = { key: s.key, theme: s.theme, kicker: "Points left on your bench", big: Number(s.slider.answer).toFixed(1), line: s.answered != null ? wrVerdict(s) : s.reveal, emoji: "🪑" };
     const th = WR_THEMES[s.theme] || WR_THEMES.brand, W = 1080, H = 1350, PAD = 84;
     const hasTiles = !!(((spec.slide.quiz || spec.slide.slider ? spec.slide.stats : s.stats) || []).length), bottom = hasTiles ? H - 330 : H - 170;
@@ -5132,6 +5120,10 @@
     });
   }
   const recTeamLine = (r, val) => `<div class="rec"><span class="rec-v">${val}</span><span class="rec-who">${logoImg(r.logo, r.team)}<span><b>${esc(r.team)}</b><span class="team-mgr">${owners(r.owners)}</span></span></span>${whenLink(r)}</div>`;
+  // Monday night comebacks: how far behind the winner was entering Monday night, and who each side still had
+  const monLine = r => `<div class="rec"><span class="rec-v">−${r.monDeficit.toFixed(1)}</span><span class="rec-who"><span><b>${esc(r.winner.team)}</b> ${fmt(r.winPts)} – ${fmt(r.losePts)} <b>${esc(r.loser.team)}</b><span class="team-mgr">Trailed ${fmt(r.monWin[0])}–${fmt(r.monLose[0])} into Monday night · ${r.monWin[1]} left vs ${r.monLose[1]}</span></span></span>${whenLink(r)}</div>`;
+  // the new record lists only show once the data has them (older builds don't)
+  const recNew = (title, rows, line) => Array.isArray(rows) ? recCard(title, rows.map(line).join("")) : "";
   const recGameLine = (r, val) => `<div class="rec"><span class="rec-v">${val}</span><span class="rec-who"><span><b>${esc(r.winner.team)}</b> ${fmt(r.winPts)} – ${fmt(r.losePts)} <b>${esc(r.loser.team)}</b><span class="team-mgr">${owners(r.winner.owners)} over ${owners(r.loser.owners)}</span></span></span>${whenLink(r)}</div>`;
   const recPlayerLine = r => `<div class="rec"><span class="rec-v">${fmt(r.pts)}</span><span class="rec-who"><span class="slot ${esc(r.pos)}">${esc(r.pos)}</span>${r.pos === "D/ST" ? "" : pPhoto({ id: r.pid, name: r.name, pos: r.pos })}<span><b>${esc(r.name)}</b><span class="team-mgr">${esc(r.team)} · ${owners(r.owners)}</span></span></span>${whenLink(r)}</div>`;
   // Points by week (My team → Schedule): your score each finished week as a bar, the league's median score as a dashed
@@ -5176,6 +5168,8 @@
         ${recCard("Biggest blowouts", R.blowouts.map(r => recGameLine(r, "+" + r.margin.toFixed(1))).join(""))}
         ${recCard("Closest games", R.closest.map(r => recGameLine(r, r.margin.toFixed(2))).join(""))}
         ${recCard("Highest-scoring games", R.shootouts.map(r => recGameLine(r, r.combined.toFixed(1))).join(""))}
+        ${recNew("High-scoring nail-biters (won by 3 or less)", R.nailbiters, r => recGameLine(r, r.combined.toFixed(1)))}
+        ${recNew("Monday night comebacks", R.mondayComebacks, monLine)}
         ${recCard("Best player games", R.playerGames.map(recPlayerLine).join(""))}
         ${recCard("Best games on the bench", R.benchGames.map(recPlayerLine).join(""))}
       </div>`;
@@ -5208,6 +5202,8 @@
         ${recCard("Biggest wins", R.bigWins.map(r => recGameLine(r, "+" + r.margin.toFixed(1))).join(""))}
         ${recCard("Worst losses", R.worstLosses.map(lossLine).join(""))}
         ${recCard("Closest games", R.closest.map(closeLine).join(""))}
+        ${recNew("High-scoring nail-biters (by 3 or less)", R.nailbiters, r => recGameLine(Object.assign({}, r, (r.loser.owners || []).includes(m) ? { teamId: r.loserId } : {}), ((r.winner.owners || []).includes(m) ? "W " : "L ") + r.combined.toFixed(1)))}
+        ${recNew("Your Monday night comebacks", R.mondayComebacks, monLine)}
         ${recCard("Longest win streaks", R.streaks.map(streakLine).join(""))}
         ${recCard("Best player games", R.playerGames.map(recPlayerLine).join(""))}
         ${recCard("Best games on the bench", R.benchGames.map(recPlayerLine).join(""))}
@@ -5785,6 +5781,7 @@
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
     ["2026-12-01", [
+      ["Monday night comebacks and nail-biters", "History → Record book", "Two new records: the biggest deficits overcome on Monday night (who was behind going into it, and by how much), and the highest-scoring games decided by 3 points or less. Your record book has your own.", "#/history/records"],
       ["Double flex in the Rules lab", "Insights → What ifs → Rules lab", "See this season's standings if the league had a second FLEX spot. Each week it's filled by the bench RB, WR or TE ESPN projected highest, counted with his real points.", "#/insights/whatif?at=rules&rule=dflex"],
     ]],
     ["2026-11-30", [
@@ -5817,7 +5814,7 @@
       ["One week across Matchups", "Matchups → Weekly, Big plays, Watch guide", "The week you pick now carries over to Big plays and the Watch guide, each with its own week strip. Earlier weeks show that week's big plays and the games that mattered most.", "#/matchups/plays"],
     ]],
     ["2026-11-24", [
-      ["League Wrapped", "History → Wrapped", "Every manager's season as a story: your road through the standings, how it ended, guess your MVP, your top 5, this or that, your position rooms, guess your bench points, the one that got away, your rivals, your manager type and more, with player photos and stats, then a card to share. Past seasons are open now; 2026 opens the day the championship is decided, with an alert. It replaces the Yearbook.", "#/history/wrapped?season=2025"],
+      ["League Wrapped", "History → Wrapped", "Every manager's season as a story: your road through the standings, how it ended, guess your MVP, your top 5, your position rooms, guess your bench points, the one that got away, your rivals, your manager type and more, with player photos and stats, then a card to share. Past seasons are open now; 2026 opens the day the championship is decided, with an alert. It replaces the Yearbook.", "#/history/wrapped?season=2025"],
       ["Trade impact", "Trades → Trade impact", "Pick two teams and the players each would send: see both teams' best lineups and their playoff, bye and title odds before and after, plus anyone else's odds the trade moves. Linked from Compare players and the Trade block.", "#/trades/impact"],
       ["Playoffs tab", "Playoffs", "Everything about who makes it now lives in its own tab, right of Standings: the playoff picture and tiebreaker race (moved off Standings), playoff and seed odds and the scenario builder (from Insights), and the bracket (from Matchups). It opens on the bracket once the playoffs start.", "#/playoffs"],
       ["Games open Monday night", "Games", "Next week's pick'em, Pick 4, Rank 'em, trivia and Guess the graph now open as soon as the week's last NFL game ends, instead of early Wednesday.", "#/games"],
@@ -5990,6 +5987,8 @@
       ["careerluck", "Career luck", "History → Champions & standings", "#/history", "Each manager's regular-season wins minus the wins their all-play record predicts, added up across every season they've played.", ["Career luck"]],
       ["nemesis", "Nemesis players", "History → Record book, My team", "#/history/records", "The NFL players who've scored the most points against you all-time, counting only games where they were in your opponent's starting lineup.", []],
       ["replay", "Lineup replay", "Insights → What ifs", "#/insights/whatif?at=replay", "Pick a team and a finished week, swap starters for players on that roster, and see whether a different lineup would have won. Best possible lineup fills in the highest-scoring legal lineup.", ["Lineup replay"]],
+      ["nailbiters", "High-scoring nail-biters", "History → Record book", "#/history/records", "The highest combined scores among games decided by 3 points or less.", ["High-scoring nail-biters (won by 3 or less)", "High-scoring nail-biters (by 3 or less)"]],
+      ["mnfcomeback", "Monday night comebacks", "History → Record book", "#/history/records", "The biggest deficits overcome after the week's Sunday games: each side's points from games before Monday night (Thursday, Saturday and Sunday games count), how many starters each still had, and the final.", ["Monday night comebacks", "Your Monday night comebacks"]],
       ["swap", "Schedule swap", "Insights → What ifs", "#/insights/whatif?at=swap", "Each team's record if it had played every other team's schedule, using its real weekly scores.", ["Schedule swap"]],
     ]],
     ["My team & trades", [

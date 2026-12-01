@@ -422,7 +422,8 @@ def player_row(entry, season, week):
                 actual = s
     pts = (actual or {}).get("appliedTotal")
     injury = p.get("injuryStatus")
-    return {
+    game = (actual or {}).get("externalId")  # the NFL game he played in that week (Monday-night record book)
+    return {"_game": str(game) if game and str(game).isdigit() else None,
         "id": p["id"], "name": p["fullName"],
         "pos": POS.get(p.get("defaultPositionId"), "?"),
         "team": PRO.get(p.get("proTeamId"), ""),
@@ -691,17 +692,21 @@ def build_season(season, is_current, names):
     except Exception as e:  # noqa: BLE001 - optional, never break the build
         print("  moves: skipped (%s)" % e)
     data["rulesLab"] = stats.rules_lab(data, data["_stats"], slot_counts)
+    try:  # never break the build over the record book's Monday-night numbers
+        add_monday_split(data, season)
+    except Exception as e:  # noqa: BLE001
+        print("  monday split: skipped (%s)" % e)
     if is_current and not over:
         data["gameLogs"] = stats.game_logs(data, data["_stats"])
 
     for t in teams.values():
         for r in t["roster"]:
-            r.pop("slotOrder", None); r.pop("_sim", None)
+            r.pop("slotOrder", None); r.pop("_sim", None); r.pop("_game", None)
     for w in weeks:
         for g in w["games"]:
             for s in g["sides"]:
                 for r in s["lineup"]:
-                    r.pop("slotOrder", None); r.pop("_proj", None)
+                    r.pop("slotOrder", None); r.pop("_proj", None); r.pop("_game", None)
     data["teams"] = sorted(teams.values(), key=lambda t: t["standing"])
     return data
 
@@ -1280,6 +1285,57 @@ def build_history(seasons_data, names, current_members):
             "thisWeek": stats.this_week_history(seasons_data)}
 
 
+# NFL kickoff times by week, for the Monday-night split. Past weeks never change, so they're kept in
+# nfl_kickoffs.json (committed) and only weeks missing from it are asked of ESPN's scoreboard (one request each).
+KICKOFF_CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "nfl_kickoffs.json")
+_kickoffs = None
+
+
+def week_kickoffs(season, week):
+    global _kickoffs
+    if _kickoffs is None:
+        try:
+            with open(KICKOFF_CACHE) as f:
+                _kickoffs = json.load(f)
+        except (OSError, ValueError):
+            _kickoffs = {}
+    key = "%d|%d" % (season, week)
+    if key not in _kickoffs:
+        url = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?dates=%d&seasontype=2&week=%d" % (season, week)
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=20) as r:
+            events = json.load(r).get("events") or []
+        games = {e["id"]: e["date"] for e in events if e.get("id") and e.get("date")}
+        if not games:
+            return {}
+        if all(((e.get("status") or {}).get("type") or {}).get("state") == "post" for e in events):
+            _kickoffs[key] = games  # a finished week: remember it (and save it, so later builds skip the request)
+            try:
+                with open(KICKOFF_CACHE, "w") as f:
+                    json.dump(_kickoffs, f, separators=(",", ":"), sort_keys=True)
+            except OSError:
+                pass
+        return {gid: dt.datetime.fromisoformat(d.replace("Z", "+00:00")) for gid, d in games.items()}
+    return {gid: dt.datetime.fromisoformat(d.replace("Z", "+00:00")) for gid, d in _kickoffs[key].items()}
+
+
+def add_monday_split(data, season):
+    """Each finished game's score entering Monday night: per side, points before the week's late games and how many
+    starters still had one ("mon": [points before, starters left]). Feeds the Monday night comebacks record."""
+    for w in data["weeks"]:
+        if not w["final"] or w["week"] > 18:
+            continue
+        late = stats.late_games(week_kickoffs(season, w["week"]))
+        if not late:
+            continue
+        for g in w["games"]:
+            if len(g["sides"]) != 2:
+                continue
+            if not any(p.get("_game") for s in g["sides"] for p in s["lineup"]):
+                continue  # no game ids for this week (older data): leave it out rather than guess
+            for s in g["sides"]:
+                s["mon"] = list(stats.monday_split(s["lineup"], late))
+
+
 def record_rows(seasons_data):
     """Every final game's team scores, results and player games (starters / bench), for the record books."""
     scores, games, players, bench = [], [], [], []
@@ -1303,9 +1359,14 @@ def record_rows(seasons_data):
                         row = dict(where, name=p["name"], pos=p["pos"], pts=p["pts"], pid=p["id"], teamId=s["team"], **ref(s["team"]))
                         (players if stats.is_starter(p) else bench if p["slot"] != "IR" else []).append(row)
                 win, lose = sorted((a, b), key=lambda s: -s["pts"])
-                games.append(dict(where, teamId=win["team"], winner=ref(win["team"]), loser=ref(lose["team"]), winPts=win["pts"],
-                                  losePts=lose["pts"], margin=round(win["pts"] - lose["pts"], 2),
-                                  combined=round(win["pts"] + lose["pts"], 2), loserId=lose["team"]))
+                row = dict(where, teamId=win["team"], winner=ref(win["team"]), loser=ref(lose["team"]), winPts=win["pts"],
+                           losePts=lose["pts"], margin=round(win["pts"] - lose["pts"], 2),
+                           combined=round(win["pts"] + lose["pts"], 2), loserId=lose["team"])
+                # entering Monday night: how far behind the eventual winner was, and who each side had left
+                if win.get("mon") and lose.get("mon") and win["pts"] > lose["pts"]:
+                    row["monDeficit"] = round(lose["mon"][0] - win["mon"][0], 2)
+                    row["monWin"], row["monLose"] = win["mon"], lose["mon"]
+                games.append(row)
     return scores, games, players, bench
 
 
@@ -1318,9 +1379,24 @@ def record_book(seasons_data, top=5):
         "blowouts": sorted(games, key=lambda x: -x["margin"])[:top],
         "closest": sorted(games, key=lambda x: x["margin"])[:top],
         "shootouts": sorted(games, key=lambda x: -x["combined"])[:top],
+        "nailbiters": nailbiters(games, top),
+        "mondayComebacks": monday_comebacks(games, top),
         "playerGames": sorted(players, key=lambda x: -x["pts"])[:top],
         "benchGames": sorted(bench, key=lambda x: -x["pts"])[:top],
     }
+
+
+NAILBITER = 3.0  # decided by this many points or fewer
+
+
+def nailbiters(games, top):
+    """The highest-scoring games decided by NAILBITER points or fewer (ties excluded)."""
+    return sorted((g for g in games if 0 < g["margin"] <= NAILBITER), key=lambda x: -x["combined"])[:top]
+
+
+def monday_comebacks(games, top):
+    """The biggest deficits overcome after the week's Sunday games: behind entering Monday night, won anyway."""
+    return sorted((g for g in games if (g.get("monDeficit") or 0) > 0), key=lambda x: -x["monDeficit"])[:top]
 
 
 def personal_records(seasons_data, top=5):
@@ -1340,6 +1416,8 @@ def personal_records(seasons_data, top=5):
             "bigWins": sorted(wins, key=lambda x: -x["margin"])[:top],
             "worstLosses": sorted(losses, key=lambda x: -x["margin"])[:top],
             "closest": sorted(mine_games, key=lambda x: x["margin"])[:top],
+            "nailbiters": nailbiters(mine_games, top),
+            "mondayComebacks": monday_comebacks(wins, top),
             "playerGames": sorted((r for r in players if has(r, m)), key=lambda x: -x["pts"])[:top],
             "benchGames": sorted((r for r in bench if has(r, m)), key=lambda x: -x["pts"])[:top],
             "streaks": [],

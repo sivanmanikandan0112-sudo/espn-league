@@ -1187,3 +1187,33 @@ def _min_terms(n, ok):
         pick.append([[i, v] for i, v in enumerate(p) if v is not None])
         left -= c
     return pick
+
+
+# ---------------------------------------------------------------- Monday night (record book: comebacks)
+
+def late_games(kickoffs):
+    """kickoffs: {nfl game id: aware datetime} for one week. The games played after that week's main Sunday slate
+    (Monday night, or anything later): the day with the most kickoffs (US Eastern) is the main slate, and every
+    game on a later day counts. Saturday games, Thursday openers and a midweek holiday game before Sunday stay early."""
+    import zoneinfo
+    from collections import Counter
+    et = zoneinfo.ZoneInfo("America/New_York")
+    days = {gid: t.astimezone(et).date() for gid, t in kickoffs.items()}
+    if not days:
+        return set()
+    main = Counter(days.values()).most_common(1)[0][0]
+    return {gid for gid, d in days.items() if d > main}
+
+
+def monday_split(lineup, late):
+    """One side's points scored before Monday night and how many starters still had a game then. Lineup rows carry
+    "_game" (the NFL game id from that week's stat line) during the build; a starter with no game didn't play."""
+    before, left = 0.0, 0
+    for p in lineup:
+        if not is_starter(p):
+            continue
+        if p.get("_game") is not None and str(p["_game"]) in late:
+            left += 1
+        else:
+            before += p.get("pts") or 0.0
+    return round(before, 2), left

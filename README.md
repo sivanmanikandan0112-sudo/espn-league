@@ -504,8 +504,7 @@ player's real stat line (passing / rushing / receiving yards and TDs, from `data
   weeks in a playoff spot, highest place, longest win streak); how it ended (champion / final / playoff exit / missed
   by N wins or on points, last place gets a light roast; rank in points scored and against, all-play record); guess
   your MVP (four of your top scorers as photos, tap one, then the answer with his stat line); your top 5 (photos,
-  points, share of your points, points per start); this or that (the two players after the MVP closest in points, tap
-  who scored more); guess the number (drag a slider to guess your season's bench points, lock it in, then how far off
+  points, share of your points, points per start); guess the number (drag a slider to guess your season's bench points, lock it in, then how far off
   you were, the rank and the costliest bench call; interactive slides wait for an answer instead of moving on); your peak (best score and its rank among every score that season,
   bars for every week; average and its rank, weeks above the league average, weeks with the league's top score); your position rooms (regular-season starter points at QB, RB, WR, TE, K and D/ST
   as ranked bars, best and weakest room); your
