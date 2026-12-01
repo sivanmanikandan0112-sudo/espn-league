@@ -950,7 +950,8 @@ body.has-ticker { padding-bottom: 38px; }
 .tk-game { display: inline-flex; align-items: stretch; height: 26px; border: 1px solid rgba(255, 255, 255, .22); border-radius: 7px; overflow: hidden;
   background: rgba(255, 255, 255, .06); }
 .tk-game.mine { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); }
-.tk-side { display: inline-flex; align-items: center; gap: 6px; padding: 0 9px; --ink: var(--ink-2); --ink-2: var(--ink-3); color: var(--ink); }
+.tk-side { display: inline-flex; align-items: center; gap: 6px; padding: 0 9px; color: rgba(234, 245, 239, .78); } /* on the dark ticker: the trailing side a little dimmer, still ~9:1 */
+.tk-side.tk-lead { color: var(--head-ink); }
 .tk-side + .tk-side { border-left: 1px solid rgba(255, 255, 255, .22); }
 .tk-game.mine .tk-side + .tk-side { border-left-color: var(--accent); }
 .tk-side.tk-lead { opacity: 1; }

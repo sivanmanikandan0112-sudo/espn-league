@@ -7204,7 +7204,7 @@
     // so the bar goes away as soon as the last game ends instead of 4 hours after its kickoff
     const on = window4h && (NFL_STATUS.at && now - NFL_STATUS.at < 5 * 60e3 ? NFL_STATUS.live : true);
     const wk = on && cur.weeks.find(w => w.week === cur.league.currentWeek && !w.final);
-    if (!wk) { if (el) { el.remove(); document.body.classList.remove("has-ticker"); } return; }
+    if (!wk) { if (el) { (el.closest("#ticker-wrap") || el).remove(); document.body.classList.remove("has-ticker"); } return; }
     const tm = Object.fromEntries(cur.teams.map(t => [t.id, t]));
     const short = t => esc(t ? (t.abbrev || t.name.slice(0, 4)).toUpperCase() : "?");
     const mine = g => g.sides.some(sd => isMine(tm[sd.team])) ? 0 : 1;
@@ -7215,9 +7215,13 @@
     });
     const run = games.join("");
     if (!el) {
+      // a labeled region (for screen readers' landmark list) holding the ticker link
+      const wrap = document.createElement("aside");
+      wrap.id = "ticker-wrap"; wrap.setAttribute("aria-label", "Live scores");
       el = document.createElement("a");
       el.id = "ticker"; el.className = "ticker";
-      document.body.appendChild(el);
+      wrap.appendChild(el);
+      document.body.appendChild(wrap);
       document.body.classList.add("has-ticker");
     }
     el.href = "#/matchups";
