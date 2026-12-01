@@ -1128,6 +1128,30 @@
   }
   // is this the live week (the current season's week in progress)? Big plays and the Watch guide are live then
   const liveWeek = w => state.season === IDX.current && L.isCurrent && !L.over && w === L.currentWeek;
+  // Where one NFL team's game stands this week: "pre", "in", "post", or "bye". ESPN's scoreboard when it was checked
+  // in the last 5 minutes (each minute during games), otherwise a guess from the kickoff time.
+  function nflState(abbr) {
+    const g = (D.nflGames || []).find(x => x.home === abbr || x.away === abbr);
+    if (!g) return "bye";
+    const now = Date.now();
+    const known = typeof NFL_STATUS !== "undefined" && NFL_STATUS.games && now - NFL_STATUS.at < 5 * 60e3 ? NFL_STATUS.games[String(g.id)] : null;
+    if (known && known[0]) return known[0];
+    const at = g.date && !g.tbd ? Date.parse(g.date) : null;
+    return at == null || now < at ? "pre" : now < at + 3.5 * 3600e3 ? "in" : "post";
+  }
+  // A matchup in the live week: how many starters (both sides) are playing now or still to play. A finished week,
+  // or a past one, is simply final.
+  function matchupState(g, w) {
+    const wk = D.weeks.find(x => x.week === w);
+    if (!wk || wk.final || !liveWeek(w)) return { label: "Final", live: false, playing: 0, left: 0 };
+    let playing = 0, left = 0;
+    for (const sd of g.sides) for (const p of (sd && sd.lineup) || []) {
+      if (p.slot === "BE" || p.slot === "IR") continue;
+      const st = nflState(p.team);
+      if (st === "in") { playing++; left++; } else if (st === "pre") left++;
+    }
+    return playing ? { label: "Live", live: true, playing, left } : left ? { label: `${left} to play`, live: false, playing, left } : { label: "Final", live: false, playing, left };
+  }
   // The NFL games of a week other than the live one (the build only has this week's): ESPN's scoreboard, read once
   // per week per visit. Returns the games, null while loading (the tab redraws when they arrive) or "error".
   const NFLWK = {};
@@ -1499,10 +1523,11 @@
       const tier = TIER[g.tier] || (g.playoff ? "Playoffs" : "");
       const pa = liveG && a && b && a.winProb != null && b.winProb != null ? Math.round(100 * a.winProb / (a.winProb + b.winProb)) : null;
       const bugSide = sd => sd && { team: sd.team, pts: sd.pts, small: sd.proj != null && liveG ? "proj " + fmt(sd.proj) : "", won: winnerId === sd.team, lost: winnerId && winnerId !== sd.team, stars: topStarters(sd, 3, "pts") };
-      const bug = scoreBug({ sides: [bugSide(a), bugSide(b)], status: liveG ? "Live" : "Final", live: liveG, key: liveG ? `g${w}-${g.id}` : null, wp: pa != null ? [pa, 100 - pa] : null, wpTitle: "ESPN live win probability" });
+      const ms = matchupState(g, w);
+      const bug = scoreBug({ sides: [bugSide(a), bugSide(b)], status: ms.label, live: ms.live, key: liveG ? `g${w}-${g.id}` : null, wp: pa != null ? [pa, 100 - pa] : null, wpTitle: "ESPN live win probability" });
       return `<article class="game${g.tier && g.tier !== "NONE" && g.tier !== "WINNERS_BRACKET" ? " consolation" : ""}${g.sides.some(s => isMine(teamById[s.team])) ? " mine" : ""}">
         <button class="game-btn sb-btn" data-game="${g.id}" aria-expanded="${isOpen}">${bug}
-          ${mondayMath(g, wk) || ""}<div class="game-foot"><span>${tier ? tier : liveG ? "Top scorers so far" : "Top scorers"}</span><span>${isOpen ? "Hide box score ↑" : "Box score ↓"}</span></div>
+          ${mondayMath(g, wk) || ""}<div class="game-foot"><span>${tier ? tier + " · " : ""}${!liveG ? "Top scorers" : ms.playing ? `${ms.playing} playing now${ms.left > ms.playing ? ` · ${ms.left} left in all` : ""}` : ms.left ? `${ms.left} starter${ms.left === 1 ? "" : "s"} still to play` : "All starters done · ESPN finalizes the week Tuesday"}</span><span>${isOpen ? "Hide box score ↑" : "Box score ↓"}</span></div>
         </button>
         ${a && b ? rxRow(w, "g:" + g.id) + talkRow("w" + w, "g:" + g.id) : ""}
         ${isOpen && a && b ? (() => {
@@ -5650,6 +5675,9 @@
   // Every feature added to the site, grouped by the day it went live (newest first). Add new features at the top.
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
+    ["2026-11-30", [
+      ["LIVE only while someone's playing", "Matchups → Weekly, link previews", "A matchup's tag says LIVE only while one of its starters is on the field. Before or between games it shows how many starters are still to play (\"3 to play\"), and once everyone is done it says Final, with the count under each card.", "#/matchups"],
+    ]],
     ["2026-11-28", [
       ["Vote on trades", "Trades → Trade history", "Under every trade: who won it? Tap a team to vote, tap again to take it back. Everyone can see the results; voting needs your team claimed on My team, and managers can't vote on their own trades.", "#/trades"],
       ["Link previews", "Any link to the site, Share → Copy link", "Links pasted in a group chat now show a picture: the league, the week and the top three. Share on a matchup this week and Copy link gives a link whose preview is that matchup's live score card.", "#/matchups"],

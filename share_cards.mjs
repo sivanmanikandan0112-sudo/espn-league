@@ -67,7 +67,23 @@ const page = body => `<!doctype html><html><head><meta charset="utf-8">
   <style>${CSS}</style></head><body>${body}</body></html>`;
 
 const curWeek = D.weeks.find(w => w.week === L.currentWeek) || D.weeks[D.weeks.length - 1];
-const weekState = !curWeek ? "" : curWeek.final ? "Final" : "Live";
+// Same rule as the site's matchup tag: LIVE only while a starter is playing, "N TO PLAY" while some still have
+// games ahead, FINAL once everyone is done. The build has kickoff times, so games count as on for 3.5 hours.
+const kick = Object.fromEntries((D.nflGames || []).flatMap(g => g.tbd || !g.date ? [] : [[g.home, Date.parse(g.date)], [g.away, Date.parse(g.date)]]));
+const NOW = Date.now();
+const nflState = abbr => kick[abbr] == null ? "bye" : NOW < kick[abbr] ? "pre" : NOW < kick[abbr] + 3.5 * 3600e3 ? "in" : "post";
+function gameState(w, g) {
+  if (w.final) return { label: "FINAL", live: false };
+  let playing = 0, left = 0;
+  for (const s of g.sides) for (const p of (s && s.lineup) || []) {
+    if (p.slot === "BE" || p.slot === "IR") continue;
+    const st = nflState(p.team);
+    if (st === "in") { playing++; left++; } else if (st === "pre") left++;
+  }
+  return playing ? { label: "LIVE", live: true } : left ? { label: `${left} TO PLAY`, live: false } : { label: "FINAL", live: false };
+}
+const anyLive = !!curWeek && !curWeek.final && curWeek.games.some(g => gameState(curWeek, g).live);
+const weekState = !curWeek ? "" : curWeek.final ? "Final" : anyLive ? "Live" : "";
 
 async function siteCard() {
   const top = D.teams.slice().sort((a, b) => (a.standing || 99) - (b.standing || 99)).slice(0, 3);
@@ -86,7 +102,7 @@ async function siteCard() {
 
 async function gameCard(w, g) {
   const [a, b] = g.sides;
-  const live = !w.final;
+  const gs = gameState(w, g), live = !w.final;
   const tot = a.winProb != null && b.winProb != null ? (a.winProb + b.winProb) || 1 : null;
   const pa = live && tot ? Math.round(100 * a.winProb / tot) : null;
   const win = g.winner === "HOME" ? a.team : g.winner === "AWAY" ? b.team : null;
@@ -103,7 +119,7 @@ async function gameCard(w, g) {
   };
   return page(`<div style="height:100%;display:flex;flex-direction:column;background:#fff">
     <div class="field" style="padding:26px 56px;display:flex;align-items:center;gap:18px"><div class="brand">${MARK}<span>${esc(L.name)}</span></div>
-      <span style="margin-left:auto" class="${live ? "live" : "chip"}">WEEK ${w.week} · ${live ? "LIVE" : "FINAL"}</span></div>
+      <span style="margin-left:auto" class="${gs.live ? "live" : "chip"}">WEEK ${w.week} · ${gs.label}</span></div>
     <div style="flex:1;padding:36px 56px 0;display:grid;grid-template-columns:1fr auto 1fr;gap:24px">${await side(a, false)}
       <span style="align-self:start;margin-top:150px;width:20px;height:5px;border-radius:3px;background:#d5ddd8"></span>${await side(b, true)}</div>
     ${pa != null ? `<div style="padding:0 56px 34px;display:grid;grid-template-columns:auto 1fr auto;gap:18px;align-items:center" class="num">
@@ -156,7 +172,7 @@ try {
     const target = `../#/matchups?week=${curWeek.week}&game=${g.id}`;
     await writeFile(join(SITE, "s", `${slug}.html`), `<!doctype html><html lang="en"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title>${metaTags({
-      title, desc: `Week ${curWeek.week} · ${curWeek.final ? "Final" : "Live score"} · ${L.name} on League HQ`,
+      title, desc: `Week ${curWeek.week} · ${gameState(curWeek, g).label.toLowerCase()} · ${L.name} on League HQ`,
       image: `${BASE}og/${slug}.jpg?v=${STAMP}`, url: `${BASE}s/${slug}.html` })}
   <meta http-equiv="refresh" content="0; url=${esc(target)}"><link rel="canonical" href="${esc(BASE + target.slice(3))}">
 </head><body><script>location.replace(${JSON.stringify(target)});</script><p><a href="${esc(target)}">Open the matchup on League HQ</a></p></body></html>
