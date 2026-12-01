@@ -300,6 +300,50 @@
       (isCur && !L.over ? ` <span class="live-chip${live.on ? " on" : ""}" id="live-chip"></span>` : "");
     updateLiveChip();
     renderBanner();
+    tabIndicator();
+  }
+
+  // ---------------------------------------------------------------- your live matchup on the browser tab
+  // While your matchup is LIVE (same rule as its card: one of its starters is on the field now), the tab icon gets a
+  // red dot and the tab title starts with your score; an installed app's icon shows how many of your starters are
+  // playing. Everything goes back to normal as soon as it isn't live. Updated on every render and NFL status check.
+  const TAB = { key: "", base: null, icon: null };
+  function tabIndicator() {
+    const link = document.querySelector('link[rel="icon"]');
+    if (!link) return;
+    if (TAB.base == null) TAB.base = { href: link.getAttribute("href"), type: link.getAttribute("type") || "" };
+    let live = null;
+    try {
+      const me = state.season === IDX.current && L.isCurrent && !L.over ? myTeam(D) : null;
+      const wk = me && D.weeks.find(w => w.week === L.currentWeek && !w.final);
+      const g = wk && wk.games.find(x => x.sides.length === 2 && x.sides.some(sd => sd && sd.team === me.id));
+      const ms = g && matchupState(g, wk.week);
+      if (ms && ms.live) {
+        const mine = g.sides.find(sd => sd.team === me.id), opp = g.sides.find(sd => sd.team !== me.id);
+        const playing = mine.lineup.filter(p => p.slot !== "BE" && p.slot !== "IR" && nflState(p.team) === "in").length;
+        live = { mine: mine.pts, opp: opp.pts, playing };
+      }
+    } catch (_) { live = null; }
+    const base = document.title.replace(/^● [\d.]+–[\d.]+ · /, "");
+    document.title = live ? `● ${live.mine.toFixed(1)}–${live.opp.toFixed(1)} · ${base}` : base;
+    const key = live ? "live" : "off";
+    if ("setAppBadge" in navigator) {
+      try { if (live && live.playing) navigator.setAppBadge(live.playing); else navigator.clearAppBadge(); } catch (_) { /* not installed */ }
+    }
+    if (key === TAB.key) return;
+    TAB.key = key;
+    if (!live) { link.setAttribute("href", TAB.base.href); if (TAB.base.type) link.setAttribute("type", TAB.base.type); return; }
+    const draw = img => {
+      const c = document.createElement("canvas"); c.width = c.height = 64;
+      const x = c.getContext("2d");
+      x.drawImage(img, 0, 0, 64, 64);
+      x.beginPath(); x.arc(49, 15, 13, 0, 2 * Math.PI); x.fillStyle = "#ffffff"; x.fill();
+      x.beginPath(); x.arc(49, 15, 10, 0, 2 * Math.PI); x.fillStyle = "#e2522f"; x.fill();
+      if (TAB.key !== "live") return; // went back to normal while the icon loaded
+      link.setAttribute("type", "image/png"); link.setAttribute("href", c.toDataURL("image/png"));
+    };
+    if (TAB.icon && TAB.icon.complete) draw(TAB.icon);
+    else { TAB.icon = new Image(); TAB.icon.onload = () => draw(TAB.icon); TAB.icon.src = TAB.base.href; }
   }
 
   function footerNotes() {
@@ -1553,6 +1597,12 @@
     const w = matchupWeek();
     if (isFuture(w)) return renderFutureMatchups(w);
     const wk = D.weeks.find(x => x.week === w);
+    // opened between the minute checks: get the real NFL game states now (so LIVE / to play / Final is right
+    // straight away, not a guess from kickoff times), then redraw once
+    if (liveWeek(w) && wk && !wk.final && !(NFL_STATUS.games && Date.now() - NFL_STATUS.at < 5 * 60e3) && !NFL_STATUS.busy) {
+      NFL_STATUS.busy = true;
+      checkNflStatus().then(() => { NFL_STATUS.busy = false; if (NFL_STATUS.games && state.tab === "matchups" && !state.sub && matchupWeek() === w) renderKeepScroll(renderMatchups); });
+    }
     const open = state.params.get("game");
     const focusTeam = Number(state.params.get("team")) || null;   // set by Record book links
     const focusPlayer = state.params.get("player");
@@ -5811,6 +5861,7 @@
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
     ["2026-11-30", [
+      ["Your game on the browser tab", "Any page, while your matchup is LIVE", "While one of your matchup's starters is on the field, the League HQ tab gets a red dot and its title starts with your score, so you can follow along from another tab. If League HQ is installed on your home screen, its icon shows how many of your starters are playing (where your phone supports it).", "#/matchups"],
       ["Lineup replay", "Insights → What ifs", "Pick any team and finished week, swap starters for players who were on that roster, and see if a different lineup would have won. Best possible lineup fills in the highest-scoring legal lineup.", "#/insights/whatif?at=replay"],
       ["Your score stays in view", "Matchups → Weekly", "During the week, scroll past your matchup and a slim bar with both scores, your win chance and LIVE / to play / Final stays at the top. Tap it to jump back.", "#/matchups"],
       ["Nicer loading and empty screens", "Every page", "Pages show the shape of what's coming while they load, and empty pages (no trades yet, no search results, every game played) say why and point to what to do next.", "#/"],
@@ -7141,6 +7192,7 @@
       NFL_STATUS.at = Date.now();
       // each game's state too (same request), for the player card's "Follow the game" line
       NFL_STATUS.games = Object.fromEntries((d.events || []).map(e => [String(e.id), [((e.status || {}).type || {}).state, ((e.status || {}).type || {}).shortDetail || ""]]));
+      tabIndicator();
     } catch (_) { /* unknown: fall back to the kickoff-time window */ }
   }
   function renderTicker() {
