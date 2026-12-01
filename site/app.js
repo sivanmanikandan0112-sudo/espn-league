@@ -1695,6 +1695,94 @@
     return ids.map(id => ({ id, name: memberName(id) })).sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  // ---------------------------------------------------------------- the choices behind a season leaderboard
+  // Tap a name on any game's season leaderboard: what that person chose each week and what every choice scored.
+  // Pick'em from its locked picks (already public); the other games from the worker's /choices, finished weeks only.
+  const CH_GAMES = { pickem: "Pick'em", pick4: "Pick 4", rank: "Rank 'em", trivia: "League trivia", graph: "Guess the graph" };
+  const chName = (game, m, name) => `<button type="button" class="ch-name" data-ch="${game}" data-ch-m="${esc(m)}"><b>${esc(name)}</b><span class="ch-see">picks<span class="visually-hidden">: what ${esc(name)} chose each week</span> ›</span></button>`;
+  const chMark = ok => ok == null ? '<span class="ch-wait">not final</span>' : ok ? '<span class="ch-ok" title="Right">✓<span class="visually-hidden"> right</span></span>' : '<span class="ch-no" title="Wrong">✗<span class="visually-hidden"> wrong</span></span>';
+  async function chLoad(game, m) {
+    if (game === "pickem") {
+      const P = PK.data && !PK.data.error ? PK.data : await pkApi("/pickem");
+      if (!P || P.error) return P || { error: "Couldn't load pick'em." };
+      const cur = window.LEAGUE_DATA[IDX.current], weeks = {};
+      Object.entries(P.weeks || {}).forEach(([w, by]) => {
+        const wk = cur.weeks.find(x => x.week === Number(w));
+        if (!by[m] || !wk) return;
+        weeks[w] = { games: Object.entries(by[m]).map(([gid, pick]) => {
+          const g = wk.games.find(x => String(x.id) === gid);
+          if (!g || g.sides.length !== 2) return null;
+          const [a, b] = g.sides, done = g.winner !== "UNDECIDED" || wk.final;
+          return { a, b, pick, won: g.winner === "HOME" ? a.team : g.winner === "AWAY" ? b.team : null, done };
+        }).filter(Boolean) };
+      });
+      return { weeks };
+    }
+    const d = await pkApi(`/choices?game=${game}&member=${encodeURIComponent(m)}`).catch(() => ({ error: "Couldn't reach the server. Try again." }));
+    return d;
+  }
+  function chSpark(w) {
+    if (!Array.isArray(w) || !w.length) return "";
+    const W = 120, H = 34, hi = Math.max(1, ...w.filter(v => v != null)), step = W / Math.max(1, w.length - 1);
+    const pts = w.map((v, i) => v == null ? null : [i * step, H - 3 - (v / hi) * (H - 6)]);
+    const d = pts.reduce((s, p, i) => !p ? s : s + (s && pts[i - 1] ? " L" : " M") + p[0].toFixed(1) + "," + p[1].toFixed(1), "").trim();
+    return `<svg class="ch-spark" viewBox="0 0 ${W} ${H}" aria-hidden="true"><path d="${d}"/></svg>`;
+  }
+  function chWeek(game, x) {
+    const tname = id => esc((teamById[id] || {}).name || "Team " + id);
+    if (game === "pickem") {
+      const decided = x.games.filter(g => g.done), right = decided.filter(g => g.won === g.pick).length;
+      return { sum: decided.length ? `${right} of ${decided.length} right` : "not final yet", body: `<ul class="ch-list">${x.games.map(g => {
+        const side = (s, other) => `<span class="${g.pick === s.team ? "ch-pick" : ""}">${tname(s.team)} <span class="muted">${fmt(s.pts)}</span></span>`;
+        return `<li><span class="ch-main">${side(g.a)} <span class="muted">vs</span> ${side(g.b)}</span><span class="ch-r">Picked ${tname(g.pick)} ${chMark(g.done ? g.won === g.pick : null)}</span></li>`; }).join("")}</ul>` };
+    }
+    if (game === "pick4") {
+      return { sum: `${x.pts.toFixed(1)} pts · $${x.sal.toLocaleString()} of $${(x.cap || 0).toLocaleString()}`, body: `<table class="stat-tbl ch-tbl"><thead><tr><th>Spot</th><th>Player</th><th class="n">Salary</th><th class="n">Pts</th></tr></thead><tbody>${x.picks.map(p =>
+        `<tr><td><span class="slot ${esc(p.slot)}">${esc(p.slot)}</span></td><td>${esc(p.n)}<span class="team-mgr">${esc(p.team || "")} ${esc(p.opp || "")}</span></td><td class="n">$${(p.sal || 0).toLocaleString()}</td><td class="n"><b>${p.pts.toFixed(1)}</b></td></tr>`).join("")}</tbody></table>` };
+    }
+    if (game === "rank") {
+      return { sum: `${x.score} of 15 · ${esc(x.pos)}s`, body: `<table class="stat-tbl ch-tbl"><thead><tr><th>Their order</th><th class="n">Pts</th><th class="n">Finished</th><th class="n">Earned</th></tr></thead><tbody>${x.order.map((p, i) =>
+        `<tr><td><b>${i + 1}.</b> ${esc(p.n || "")}<span class="team-mgr">${esc(p.team || "")}</span></td><td class="n">${p.pts.toFixed(1)}</td><td class="n">${p.finished}${p.finished === i + 1 ? " " + chMark(true) : ""}</td><td class="n"><b>+${p.earned}</b></td></tr>`).join("")}</tbody></table>
+        <p class="note">3 points for the exact spot, 1 for one spot off.</p>` };
+    }
+    if (game === "trivia") {
+      return { sum: `${x.score}/5`, body: `<ol class="ch-list ch-q">${x.questions.map(q => `<li><span class="ch-main">${esc(q.q)}</span>
+        <span class="ch-r">${q.yours != null ? esc(q.options[q.yours]) : '<span class="muted">No answer</span>'} ${chMark(q.yours === q.answer)}${q.yours !== q.answer ? ` <span class="muted">· answer: ${esc(q.options[q.answer])}</span>` : ""}</span>
+        ${q.why ? `<span class="ch-why">${esc(q.why)}</span>` : ""}</li>`).join("")}</ol>` };
+    }
+    if (game === "graph") {
+      const tot = x.puzzles.reduce((n, p) => n + p.pts, 0), right = x.puzzles.filter(p => p.right).length;
+      return { sum: `${tot} pts · ${right} of ${x.puzzles.length}`, body: `<ul class="ch-list">${x.puzzles.map(p => `<li class="ch-gg">${chSpark(p.w)}<span class="ch-main"><b>${esc(p.level[0].toUpperCase() + p.level.slice(1))}</b> <span class="muted">${esc(p.pos)} · ${p.pts ? "+" + p.pts : "0"} pts</span></span>
+        <span class="ch-r">${p.guess ? esc(p.guess) : '<span class="muted">No guess</span>'} ${chMark(p.right)}${p.right ? "" : ` <span class="muted">· it was ${esc(p.answer)}</span>`}</span></li>`).join("")}</ul>` };
+    }
+    return { sum: "", body: "" };
+  }
+  async function openChoices(game, m) {
+    const opener = document.activeElement;
+    const sheet = document.createElement("div");
+    sheet.className = "share-modal stat-modal";
+    sheet.innerHTML = `<div class="share-sheet stat-sheet ch-sheet" role="dialog" aria-modal="true" aria-labelledby="ch-title">
+      <div class="ch-head"><h2 id="ch-title">${esc(nameOfMember(m))} · ${esc(CH_GAMES[game] || "")}</h2><p class="sub">What they chose each week and what it scored, newest first.</p></div>
+      <div class="ch-body">${skel("Loading picks…", "list", 4)}</div>
+      <button type="button" class="linkbtn share-close">Close</button></div>`;
+    document.body.appendChild(sheet);
+    const close = () => { sheet.remove(); document.removeEventListener("keydown", onKey); if (opener && opener.focus) opener.focus(); };
+    const onKey = e => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", onKey);
+    sheet.addEventListener("click", e => { if (e.target === sheet || e.target.closest(".share-close")) close(); });
+    sheet.querySelector(".share-close").focus();
+    let d;
+    try { d = await chLoad(game, m); } catch (_) { d = { error: "Couldn't load their picks. Try again." }; }
+    const box = sheet.querySelector(".ch-body");
+    if (!box.isConnected) return;
+    if (!d || d.error) { box.innerHTML = `<div class="empty">${esc((d && d.error) || "Couldn't load their picks.")}</div>`; return; }
+    const ws = Object.keys(d.weeks || {}).map(Number).sort((a, b) => b - a);
+    box.innerHTML = (ws.length ? ws.map((w, i) => { const r = chWeek(game, d.weeks[w]);
+        return `<details class="ch-wk"${i === 0 ? " open" : ""}><summary><b>Week ${w}</b><span class="ch-sum">${r.sum}</span></summary>${r.body}</details>`; }).join("")
+        : `<div class="empty">No finished weeks yet. Choices show here once a week's games are over.</div>`);
+  }
+  document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-ch]"); if (b) openChoices(b.dataset.ch, b.dataset.chM); });
+
   async function renderPickem() {
     const head = (title, sub) => `<div class="section-head"><div><h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}</div></div>${subnav("games", GAMES_TABS, "")}`;
     if (state.season !== IDX.current) {
@@ -1758,7 +1846,7 @@
     });
     const leaders = Object.values(board).sort((a, b) => b.right - a.right || b.weeksWon - a.weeksWon || a.decided - b.decided);
     const leaderboard = leaders.length ? section("Season leaderboard", "One point per correct pick, counted once each game is final.", table([
-      { label: "Picker", cell: r => `<b>${esc(nameOf(r.m))}</b>` },
+      { label: "Picker", cell: r => chName("pickem", r.m, nameOf(r.m)) },
       { label: "Correct", num: 1, cell: r => `${r.right}–${r.decided - r.right}` },
       { label: "Hit rate", num: 1, cell: r => (r.decided ? (100 * r.right / r.decided).toFixed(0) + "%" : "—") },
       { label: "Weeks won", num: 1, cell: r => r.weeksWon },
@@ -1853,7 +1941,7 @@
     const board = Object.entries(T.board || {}).map(([m, r]) => ({ m, total: r.total, weeks: r.weeks || {} }))
       .sort((a, b) => b.total - a.total || Object.keys(a.weeks).length - Object.keys(b.weeks).length || nameOf(a.m).localeCompare(nameOf(b.m)));
     const leaderboard = board.length ? section("Season leaderboard", "One point per right answer, every week added up.", table([
-      { label: "Player", cell: r => `<b>${esc(nameOf(r.m))}</b>${r.m === PK.member ? ' <span class="badge new">You</span>' : ""}` },
+      { label: "Player", cell: r => chName("trivia", r.m, nameOf(r.m)) + (r.m === PK.member ? ' <span class="badge new">You</span>' : "") },
       { label: "Points", num: 1, cell: r => `<b>${r.total}</b>` },
       { label: `Week ${T.week}`, num: 1, cell: r => r.weeks[T.week] != null ? `${r.weeks[T.week]}/5` : '<span class="muted">—</span>' },
       { label: "Weeks played", num: 1, cell: r => Object.keys(r.weeks).length },
@@ -1978,7 +2066,7 @@
     });
     const leaders = Object.values(board).sort((a, b) => b.total - a.total);
     const leaderboard = leaders.length ? section("Season leaderboard", "Points from every finished week added up.", table([
-      { label: "Player", cell: r => `<b>${esc(nameOf(r.m))}</b>` },
+      { label: "Player", cell: r => chName("pick4", r.m, nameOf(r.m)) },
       { label: "Points", num: 1, cell: r => `<b>${r.total.toFixed(1)}</b>` },
       { label: "Weeks won", num: 1, cell: r => r.wins },
       { label: "Weeks played", num: 1, cell: r => r.weeks },
@@ -2203,7 +2291,7 @@
     });
     const leaders = Object.values(board).sort((a, b) => b.total - a.total || b.wins - a.wins);
     const leaderboard = leaders.length ? section("Season leaderboard", "Points from every finished week added up (15 a week at most).", table([
-      { label: "Player", cell: r => `<b>${esc(nameOfMember(r.m))}</b>` },
+      { label: "Player", cell: r => chName("rank", r.m, nameOfMember(r.m)) },
       { label: "Points", num: 1, cell: r => `<b>${r.total}</b>` },
       { label: "Weeks won", num: 1, cell: r => r.wins },
       { label: "Perfect", num: 1, cell: r => r.perfect },
@@ -2326,7 +2414,7 @@
     const B = T.board || {};
     const leaders = Object.entries(B).map(([m, r]) => ({ m, ...r })).sort((a, b) => b.total - a.total || b.right - a.right);
     const leaderboard = leaders.length ? section("Season leaderboard", "Easy 1 point, Medium 2, Hard 3.", table([
-      { label: "Player", cell: r => `<b>${esc(nameOfMember(r.m))}</b>` },
+      { label: "Player", cell: r => chName("graph", r.m, nameOfMember(r.m)) },
       { label: "Points", num: 1, cell: r => `<b>${r.total}</b>` },
       { label: "Right", num: 1, cell: r => `${r.right} of ${r.tries}` },
       { label: "Weeks played", num: 1, cell: r => Object.keys(r.weeks || {}).length || "—" },
@@ -5810,6 +5898,7 @@
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
     ["2026-12-01", [
+      ["See anyone's picks", "Games → any season leaderboard", "Tap a name on a season leaderboard to see what they chose each week and how it scored: pick'em picks, Pick 4 lineups with salaries, Rank 'em orders, trivia answers and graph guesses. Nothing shows until that week has locked, so nobody can copy a week still being played.", "#/games"],
       ["Back to History from a box score", "History → any box score link", "Open a box score from the record book, rivalries or anywhere in History and a \"← Back to …\" link at the top takes you back to the same page and spot.", "#/history/records"],
       ["Opponent and kickoff on player cards", "Any player card", "A player's week shows who his NFL team played and when (\"DAL vs PHI · Thu 3:30 PM\", in your time zone), and the season tab lists it for every week.", "#/matchups"],
       ["Free-agent weeks on season cards", "Any player card → season tab", "A player's season now shows every week he played, not just weeks on a league team. Bars are solid when he started, outlined on a bench, and striped when he was a free agent, so a waiver pickup's whole season is there.", "#/matchups"],

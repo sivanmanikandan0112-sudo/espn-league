@@ -2295,3 +2295,37 @@ h2 { font-size: 23px; font-stretch: var(--stretch-title); letter-spacing: -.005e
 .back-link { display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--ink); font-weight: 700; font-size: 14px; text-decoration: none; }
 .back-link:hover { border-color: var(--accent); }
 .back-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* choices behind a season leaderboard (Games) */
+.ch-name { all: unset; cursor: pointer; display: inline-flex; align-items: baseline; gap: 6px; flex-wrap: wrap; border-radius: 6px; }
+.ch-name:hover b, .ch-name:focus-visible b { text-decoration: underline; text-underline-offset: 3px; }
+.ch-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ch-see { font-size: 11px; font-weight: 700; color: var(--accent-text); white-space: nowrap; }
+.ch-sheet { width: min(520px, 100%); }
+.ch-head h2 { margin: 0; font-size: 20px; }
+.ch-head .sub { margin: 4px 0 12px; }
+.ch-wk { border-top: 1px solid var(--line); }
+.ch-wk > summary { display: flex; justify-content: space-between; gap: 12px; padding: 12px 2px; cursor: pointer; list-style: none; }
+.ch-wk > summary::-webkit-details-marker { display: none; }
+.ch-wk > summary::after { content: "›"; color: var(--ink-2); transition: transform .15s; }
+.ch-wk[open] > summary::after { transform: rotate(90deg); }
+.ch-wk > summary b { margin-right: auto; }
+.ch-sum { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ch-list { list-style: none; margin: 0 0 12px; padding: 0; }
+.ch-list li { display: grid; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.ch-list li:last-child { border-bottom: 0; }
+.ch-q { counter-reset: q; }
+.ch-q li { counter-increment: q; }
+.ch-q li .ch-main::before { content: counter(q) ". "; font-weight: 700; }
+.ch-r { font-size: 13px; }
+.ch-pick { font-weight: 700; }
+.ch-why { font-size: 12px; color: var(--ink-2); }
+.ch-ok, .ch-no { font-weight: 800; }
+.ch-ok { color: var(--accent-text); }
+.ch-no { color: var(--hot-text); }
+.ch-wait { font-size: 11px; color: var(--ink-2); }
+.ch-gg { grid-template-columns: 120px 1fr; column-gap: 12px; align-items: center; }
+.ch-gg .ch-spark { grid-row: span 2; }
+.ch-spark { width: 120px; height: 34px; }
+.ch-spark path { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.ch-tbl { margin-bottom: 8px; }
+.ch-tbl td .team-mgr { display: block; font-size: 11px; }

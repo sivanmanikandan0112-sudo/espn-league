@@ -1429,6 +1429,73 @@ function cors(env, req) {
     "Access-Control-Allow-Headers": "Content-Type" };
 }
 
+// ---------------------------------------------------------------- choices behind the season leaderboards
+// GET /choices?game=pick4|rank|trivia|graph&member=<id>: what one member chose in each finished week of the season and
+// what it scored. Only weeks that are over, so nothing here helps anyone with a week still being played. Pick'em's
+// locked picks already come with GET /pickem. Finished weeks never change, so the answer is cached for an hour.
+const CHOICE_GAMES = ["pick4", "rank", "trivia", "graph"];
+async function handleChoices(req, env, url) {
+  if (!env.PICKEM) return json(env, req, { error: "Game storage isn't set up yet." }, 503);
+  if (req.method !== "GET") return json(env, req, { error: "Not found" }, 404);
+  const st = await gamesWeek(env);
+  const game = url.searchParams.get("game"), member = String(url.searchParams.get("member") || "");
+  if (!CHOICE_GAMES.includes(game)) return json(env, req, { error: "Unknown game." }, 400);
+  if (!st.members.includes(member)) return json(env, req, { error: "That name isn't in the league." }, 400);
+  const done = w => st.over || w < st.week;
+  const get = k => env.PICKEM.get(k, "json");
+  const weeks = await cached(`choices-${game}-${st.season}-${st.week}-${st.over ? 1 : 0}-${member}`, 3600, async () => {
+    const out = {};
+    if (game === "pick4") {
+      const S = (await get(`p3-season:${st.season}`)) || { weeks: {} };
+      for (const w of Object.keys(S.weeks).map(Number).filter(done)) {
+        const row = S.weeks[w][member];
+        if (!row) continue;
+        const [E, slate] = await Promise.all([get(`p3-entries:${st.season}:${w}`), get(`p3-slate4:${st.season}:${w}`)]);
+        if (!E || !E[member] || !slate) continue;
+        const byId = Object.fromEntries(slate.players.map(p => [p.id, p]));
+        const picks = P3_SLOTS.map(k => [k, p3Norm(E[member][k], byId)]).filter(([, p]) => p);
+        const pts = await p3Points(env, st.season, slate.sp, picks.map(([, p]) => p.id));
+        out[w] = { pts: row.pts, sal: row.sal, cap: slate.cap,
+          picks: picks.map(([k, p]) => ({ slot: k, id: p.id, n: p.n, team: p.team, opp: p.opp, sal: p.sal, pts: pts[p.id] || 0 })) };
+      }
+    } else if (game === "rank") {
+      const S = (await get(`rank-season:${st.season}`)) || { weeks: {} };
+      for (const w of Object.keys(S.weeks).map(Number).filter(done)) {
+        if (S.weeks[w].rows[member] == null) continue;
+        const [E, sl] = await Promise.all([get(`rank-entries:${st.season}:${w}`), get(`rank-slate:${st.season}:${w}`)]);
+        if (!E || !E[member] || !sl || sl.none) continue;
+        const pts = await p3Points(env, st.season, sl.sp, sl.players.map(p => p.id));
+        const vals = sl.players.map(p => pts[p.id] || 0), byId = Object.fromEntries(sl.players.map(p => [p.id, p]));
+        out[w] = { pos: sl.pos, score: S.weeks[w].rows[member], order: E[member].order.map((id, i) => {
+          const v = pts[id] || 0, hi = vals.filter(x => x > v).length, lo = hi + vals.filter(x => x === v).length - 1;
+          const d = i < hi ? hi - i : i > lo ? i - lo : 0;
+          return { id, n: (byId[id] || {}).n, team: (byId[id] || {}).team, pts: v, finished: hi + 1, earned: d === 0 ? 3 : d === 1 ? 1 : 0 };
+        }) };
+      }
+    } else if (game === "trivia") {
+      const B = (await get(`trivia-board:${st.season}`)) || {};
+      for (const w of Object.keys((B[member] || {}).weeks || {}).map(Number).filter(done)) {
+        const [quiz, mine] = await Promise.all([get(`trivia-q:${st.season}:${w}`), get(`trivia:${st.season}:${w}:${member}`)]);
+        if (!quiz || !mine) continue;
+        out[w] = { score: mine.score, questions: quiz.questions.map((q, i) => ({ q: q.q, options: q.options, yours: mine.answers[i], answer: q.answer, why: q.why })) };
+      }
+    } else if (game === "graph") {
+      for (let w = 1; w <= (st.over ? st.week : st.week - 1); w++) {
+        const A = await get(`graph-a:${st.season}:${w}`);
+        if (!A || !A[member]) continue;
+        const quiz = await get(`graph-q:${st.season}:${w}`);
+        if (!quiz) continue;
+        out[w] = { puzzles: quiz.puzzles.map(p => {
+          const g = A[member][p.level], right = p.options.find(o => o.id === p.answer), mine = p.options.find(o => o.id === g);
+          return { level: p.level, pos: p.pos, w: p.w, guess: mine ? mine.n : null, answer: right ? right.n : "", right: g === p.answer, pts: g === p.answer ? GRAPH_PTS[p.level] : 0 };
+        }) };
+      }
+    }
+    return out;
+  });
+  return json(env, req, { season: st.season, game, member, weeks });
+}
+
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
@@ -1441,7 +1508,7 @@ export default {
       try { return await handlePick3(req, env, url); }
       catch (e) { return json(env, req, { error: String(e.message || e) }, 502); }
     }
-    for (const [pre, fn] of [["/rank", handleRank], ["/react", handleReact], ["/pulse", handlePulse], ["/graph", handleGraph], ["/plays", handlePlays], ["/feedback", handleFeedback], ["/push", handlePush], ["/talk", handleTalk], ["/tradevote", handleTradeVote]]) {
+    for (const [pre, fn] of [["/rank", handleRank], ["/react", handleReact], ["/pulse", handlePulse], ["/graph", handleGraph], ["/plays", handlePlays], ["/feedback", handleFeedback], ["/push", handlePush], ["/talk", handleTalk], ["/tradevote", handleTradeVote], ["/choices", handleChoices]]) {
       if (url.pathname.startsWith(pre)) {
         try { return await fn(req, env, url); }
         catch (e) { return json(env, req, { error: String(e.message || e) }, 502); }
