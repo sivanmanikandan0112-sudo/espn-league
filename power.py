@@ -26,28 +26,31 @@ STASH_RETURN_FACTOR = 0.85
 
 
 def availability(p, weeks, current, nfl_last, bye_week):
-    """{week: projected points} for the fantasy weeks a player is expected to play, and a note."""
-    # ESPN's own projection for each week when it has published them (a 0 week = bye, injured or out)
+    """{week: projected points} for the fantasy weeks a player is expected to play, and a note.
+    ESPN's projection for a specific week wins where it has one (often only the current week; 0 = out or bye);
+    other weeks use the rest-of-season average, skipping the bye and games he's expected to miss now."""
     weekly = {w: v for w, v in (p.get("weekly") or {}).items() if current <= w <= nfl_last and w != bye_week}
     if p.get("injury") in ("OUT", "INJURY_RESERVE", "SUSPENSION"):
-        weekly.pop(current, None)  # ruled out now, whatever the projection says; later weeks keep ESPN's numbers
-    if any(v > 0 for v in weekly.values()):
-        play = sorted(w for w, v in weekly.items() if v > 0)
-        back = play[0] if play and play[0] > current else None
-        return {w: weekly[w] for w in play if w in weeks}, back
+        weekly[current] = 0  # ruled out now, whatever the projection says
     nfl_weeks = [w for w in range(current, nfl_last + 1) if w != bye_week]
     total, avg = p["rosTotal"], p["rosAvg"]
     if total > 0 and avg > 0:
         games = min(len(nfl_weeks), round(total / avg))
         play = nfl_weeks[len(nfl_weeks) - games:]  # missed games are the ones right now
-        back = play[0] if play and play[0] > current else None
     elif p.get("injury") in STASH_RETURN_WEEKS and p["seasonAvg"] > 0:
         avg = p["seasonAvg"] * STASH_RETURN_FACTOR
-        back = current + STASH_RETURN_WEEKS[p["injury"]]
-        play = [w for w in nfl_weeks if w >= back]
+        play = [w for w in nfl_weeks if w >= current + STASH_RETURN_WEEKS[p["injury"]]]
     else:
-        return {}, None
-    return {w: avg for w in play if w in weeks}, back
+        play = []
+    out = {w: avg for w in play}
+    for w, v in weekly.items():
+        if v > 0:
+            out[w] = v
+        else:
+            out.pop(w, None)
+    playing = sorted(out)
+    back = playing[0] if playing and playing[0] > current else None
+    return {w: out[w] for w in playing if w in weeks}, back
 
 
 def best_lineup(avail, slots, flex, fallback):
