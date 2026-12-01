@@ -5810,6 +5810,7 @@
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
     ["2026-12-01", [
+      ["Back to History from a box score", "History → any box score link", "Open a box score from the record book, rivalries or anywhere in History and a \"← Back to …\" link at the top takes you back to the same page and spot.", "#/history/records"],
       ["Opponent and kickoff on player cards", "Any player card", "A player's week shows who his NFL team played and when (\"DAL vs PHI · Thu 3:30 PM\", in your time zone), and the season tab lists it for every week.", "#/matchups"],
       ["Free-agent weeks on season cards", "Any player card → season tab", "A player's season now shows every week he played, not just weeks on a league team. Bars are solid when he started, outlined on a bench, and striped when he was a free agent, so a waiver pickup's whole season is there.", "#/matchups"],
       ["Smarter projected lineups", "Matchups → future weeks", "Future weeks use ESPN's projection for that exact week, so players on bye (kickers and defenses too) sit out. If a team has nobody healthy for a spot, the best free agent projected that week fills it, tagged \"free agent\"; if there's none, the spot shows empty.", "#/matchups"],
@@ -6402,7 +6403,33 @@
   });
 
   // ---------------------------------------------------------------- events
-  window.addEventListener("hashchange", () => { route(); window.scrollTo(0, 0); });
+  // A box score opened from League history gets a "← Back to …" link to that same History page and spot, since the
+  // home-screen app has no browser back button. It stays while you move around Matchups and goes once you leave.
+  let fromHist = null;
+  const backBar = document.createElement("div");
+  backBar.id = "back-bar";
+  backBar.hidden = true;
+  main.before(backBar);
+  function showBackBar() {
+    const on = !!fromHist && state.tab === "matchups";
+    backBar.hidden = !on;
+    if (!on) { backBar.innerHTML = ""; return; }
+    const sub = fromHist.hash.split("?")[0].split("/")[2] || "overview";
+    const name = (HISTORY_TABS.find(t => t[0] === sub) || [null, "League history"])[1];
+    backBar.innerHTML = `<a class="back-link" href="#${esc(fromHist.hash)}">← Back to ${esc(name)}</a>`;
+  }
+  function restoreScroll(y, tries = 0) { // History pages fill in after a moment: wait until the page is tall enough
+    if (document.documentElement.scrollHeight >= y + innerHeight / 2 || tries > 30) window.scrollTo(0, y);
+    else setTimeout(() => restoreScroll(y, tries + 1), 100);
+  }
+  window.addEventListener("hashchange", e => {
+    const from = e.oldURL.split("#")[1] || "/", to = location.hash.replace(/^#/, "") || "/";
+    let backTo = null;
+    if (from.startsWith("/history") && to.startsWith("/matchups")) fromHist = { hash: from, y: window.scrollY };
+    else if (!to.startsWith("/matchups")) { if (fromHist && to === fromHist.hash) backTo = fromHist.y; fromHist = null; }
+    window.scrollTo(0, 0);
+    route().then(() => { showBackBar(); if (backTo) restoreScroll(backTo); });
+  });
   document.getElementById("season-select").addEventListener("change", e => {
     const s = Number(e.target.value);
     const p = new URLSearchParams();
