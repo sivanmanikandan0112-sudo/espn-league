@@ -667,8 +667,8 @@ def build_season(season, is_current, names):
                 # scored with what those players actually did
                 auto = None
                 if any(week_proj.get(r["id"]) for r in lineup):
-                    pool = [r for r in lineup if r["slot"] != "IR"]
-                    auto = round(sum(r["pts"] or 0 for r in stats.best_lineup(pool, slot_counts, lambda r: week_proj.get(r["id"], 0.0))), 2)
+                    active = [r for r in lineup if r["slot"] != "IR"]  # not "pool": that's the player list used below
+                    auto = round(sum(r["pts"] or 0 for r in stats.best_lineup(active, slot_counts, lambda r: week_proj.get(r["id"], 0.0))), 2)
                 # starters who outscored their own pre-game projection (Insights -> Vs. projection)
                 starters = [r for r in lineup if r["slot"] not in ("BE", "IR") and week_proj.get(r["id"])]
                 beat = [sum(1 for r in starters if (r["pts"] or 0) > week_proj[r["id"]]), len(starters)]
@@ -957,6 +957,8 @@ def add_free_agents(data, pool, season, latest, per_pos=25):
     if skill_free:
         st = skill_free[0]["player"].get("stats", [])
         print("  free agents: first one's stat kinds %s" % sorted({(x.get("statSourceId"), x.get("seasonId"), x.get("scoringPeriodId"), x.get("statSplitTypeId")) for x in st})[:12], flush=True)
+    rost_k = [e for e in pool if e.get("onTeamId") and POS.get(e["player"].get("defaultPositionId")) in ("K", "D/ST")]
+    print("  player pool: %d rostered K/DST, %d with weekly projections" % (len(rost_k), sum(1 for e in rost_k if weekly_proj(e["player"], season))), flush=True)
     data["league"]["waiverWeeks"] = [latest, pw[1]]
     byes = bye_weeks(season)
     by_pos = defaultdict(list)
