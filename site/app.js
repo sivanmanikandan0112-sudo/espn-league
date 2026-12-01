@@ -1101,16 +1101,43 @@
     } else kind = "tbd";
     // each team's best lineup that week by ESPN's projections (the Trade impact optimizer: a starter on bye or out is
     // replaced from the bench), plus its current kicker and defense
-    const mk = (r, slot) => ({ id: r.id, name: r.name, pos: r.pos, team: r.team, slot, pts: 0, injury: r.injury,
-      proj: r.wk ? +(r.wk[String(w)] || 0) : +((r.ros || 0) / left).toFixed(1) });
+    // a player's projection that week: ESPN's weekly number (no entry = bye, injured or out); kickers and defenses
+    // from builds before weekly projections fall back to their season average
+    const projOf = r => r.wk ? +(r.wk[String(w)] || 0) : +((r.ros || 0) / left).toFixed(1);
+    const mk = (r, slot, extra) => Object.assign({ id: r.id, name: r.name, pos: r.pos, team: r.team, slot, pts: 0, injury: r.injury, proj: projOf(r) }, extra || {});
+    // free agents handed out this week, so two teams don't both count on the same pickup
+    const taken = new Set();
+    const pickup = (positions, slot, instead, lineup) => {
+      const f = (D.freeAgents || []).filter(x => positions.includes(x.pos) && x.wk && x.wk[String(w)] > 0 && !taken.has(x.id) && !lineup.some(y => y.id === x.id)
+          && !["OUT", "INJURY_RESERVE", "SUSPENSION"].includes(x.injury))
+        .sort((a, b) => b.wk[String(w)] - a.wk[String(w)])[0];
+      if (!f) return null;
+      taken.add(f.id);
+      return mk(f, slot, { pickup: true, instead });
+    };
+    const empty = (slot, why) => ({ id: `empty-${slot}-${Math.random().toString(36).slice(2, 7)}`, name: why, pos: slot, team: "", slot, pts: 0, proj: 0, empty: true });
     const lineupOf = tid => {
       const roster = ((teamById[tid] || {}).roster || []).filter(r => r.slot !== "IR");
       const S = tiSlots(), best = tiLineup(roster, w, S);
       const chosen = roster.filter(r => best.ids.has(r.id)).sort((a, b) => tiPts(b, w) - tiPts(a, w));
       const out = [];
-      TI_POS.forEach(pos => chosen.filter(r => r.pos === pos).slice(0, S[pos]).forEach(r => out.push(mk(r, pos))));
-      chosen.filter(r => !out.some(x => x.id === r.id)).forEach(r => out.push(mk(r, "FLEX")));
-      ["D/ST", "K"].forEach(pos => { const r = roster.find(x => x.pos === pos && x.slot === pos) || roster.find(x => x.pos === pos); if (r) out.push(mk(r, pos)); });
+      TI_POS.forEach(pos => {
+        const got = chosen.filter(r => r.pos === pos).slice(0, S[pos]);
+        got.forEach(r => out.push(mk(r, pos)));
+        for (let i = got.length; i < S[pos]; i++) out.push(pickup([pos], pos, "", out) || empty(pos, `No ${pos} available (byes, injuries)`));
+      });
+      const flex = chosen.filter(r => !out.some(x => x.id === r.id));
+      flex.forEach(r => out.push(mk(r, "FLEX")));
+      for (let i = flex.length; i < (S.FLEX || 0); i++) out.push(pickup(["RB", "WR", "TE"], "FLEX", "", out) || empty("FLEX", "No RB, WR or TE left for FLEX"));
+      // kicker and defense: the one you roster who's playing that week; if none is (bye), the best free agent
+      ["D/ST", "K"].forEach(pos => {
+        const mine = roster.filter(x => x.pos === pos).sort((a, b) => projOf(b) - projOf(a));
+        if (mine[0] && projOf(mine[0]) > 0) return out.push(mk(mine[0], pos));
+        const fa = pickup([pos], pos, mine[0] ? mine[0].name : "", out);
+        if (fa) out.push(fa);
+        else if (mine[0]) out.push(mk(mine[0], pos));
+        else out.push(empty(pos, `No ${pos}`));
+      });
       return out;
     };
     const games = pairs.map(([h, a], i) => {
@@ -1497,7 +1524,9 @@
     const mineFirst = g => g.sides.some(sd => isMine(teamById[sd.team])) ? 0 : 1;
     const cards = F.games.slice().sort((a, b) => mineFirst(a) - mineFirst(b)).map(g => {
       const [a, b] = g.sides;
-      const line = p => `<div class="box-line"><span class="slot ${esc(POS.includes(p.slot) ? p.slot : p.pos)}" style="font-size:11px;font-weight:700;text-align:center">${esc(p.slot)}</span><span class="pn">${pPhoto(p)}${esc(p.name)}${p.injury && p.injury !== "ACTIVE" ? ` <span class="inj-tag ${INJ_LVL[p.injury] || "q"}" title="ESPN: ${esc(STATUS_WORD[p.injury] || p.injury)}">${esc(INJ[p.injury] || p.injury)}</span>` : ""}</span><span class="pp">${p.proj.toFixed(1)}</span></div>`;
+      const line = p => p.empty
+        ? `<div class="box-line empty-slot"><span class="slot ${esc(p.slot)}" style="font-size:11px;font-weight:700;text-align:center">${esc(p.slot)}</span><span class="pn muted">${esc(p.name)}</span><span class="pp">0.0</span></div>`
+        : `<div class="box-line${p.pickup ? " pickup" : ""}"><span class="slot ${esc(POS.includes(p.slot) ? p.slot : p.pos)}" style="font-size:11px;font-weight:700;text-align:center">${esc(p.slot)}</span><span class="pn">${pPhoto(p)}${esc(p.name)}${p.pickup ? ` <span class="fa-tag" title="${esc(p.instead ? p.instead + " is on bye or out: the best free agent that week" : "Nobody on the roster can fill this spot that week: the best free agent")}">free agent</span>` : ""}${p.injury && p.injury !== "ACTIVE" ? ` <span class="inj-tag ${INJ_LVL[p.injury] || "q"}" title="ESPN: ${esc(STATUS_WORD[p.injury] || p.injury)}">${esc(INJ[p.injury] || p.injury)}</span>` : ""}</span><span class="pp">${p.proj.toFixed(1)}</span></div>`;
       const col = sd => `<div class="box-col"><h4>${esc(teamById[sd.team].name)}</h4>${sd.lineup.map(line).join("")}</div>`;
       const pa = Math.round(100 * a.winProb / ((a.winProb + b.winProb) || 1));
       const bugSide = sd => ({ team: sd.team, pts: sd.proj, small: "projected", seed: F.kind === "today" ? teamById[sd.team].seed : null, stars: topStarters(sd, 3, "proj") });
@@ -5781,6 +5810,7 @@
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
     ["2026-12-01", [
+      ["Smarter projected lineups", "Matchups → future weeks", "Future weeks use ESPN's projection for that exact week, so players on bye (kickers and defenses too) sit out. If a team has nobody healthy for a spot, the best free agent projected that week fills it, tagged \"free agent\"; if there's none, the spot shows empty.", "#/matchups"],
       ["Monday night comebacks and nail-biters", "History → Record book", "Two new records: the biggest deficits overcome on Monday night (who was behind going into it, and by how much), and the highest-scoring games decided by 3 points or less. Your record book has your own.", "#/history/records"],
       ["Double flex in the Rules lab", "Insights → What ifs → Rules lab", "See this season's standings if the league had a second FLEX spot. Each week it's filled by the bench RB, WR or TE ESPN projected highest, counted with his real points.", "#/insights/whatif?at=rules&rule=dflex"],
     ]],

@@ -349,10 +349,68 @@ def stat_line(player, season, source, period=0, split=0):
     return {}
 
 
-def player_pool(season):
+POOL_SOURCE = {}  # season -> "league" or "public" (where the player pool came from this build)
+
+
+def weekly_proj(player, season):
+    """ESPN's projection for each NFL week it has published (week -> points), for weekly lineups and byes."""
+    out = {}
+    for s in player.get("stats", []):
+        if s.get("statSourceId") == 1 and s.get("seasonId") == season and s.get("statSplitTypeId") == 1 and s.get("scoringPeriodId"):
+            out[s["scoringPeriodId"]] = s.get("appliedTotal") or 0.0
+    return out
+
+
+def scale_public_pool(pool, main, season):
+    """The public list scores players with ESPN's standard PPR, not this league's rules. Put its projections on the
+    league's scale: per position, the median ratio of the league's own season projection to the public one, measured
+    on rostered players in both (each build, so it follows the scoring settings)."""
+    league = {}
+    for t in main["teams"]:
+        for en in (t.get("roster") or {}).get("entries", []):
+            pl = en["playerPoolEntry"]["player"]
+            league[pl["id"]] = (POS.get(pl.get("defaultPositionId")), stat_line(pl, season, 1).get("appliedTotal") or 0.0)
+    ratios = defaultdict(list)
+    for e in pool:
+        pid = e["player"]["id"]
+        pub = stat_line(e["player"], season, 1).get("appliedTotal") or 0.0
+        if pid in league and league[pid][1] > 0 and pub > 5:
+            ratios[league[pid][0]].append(league[pid][1] / pub)
+    scale = {pos: sorted(xs)[len(xs) // 2] for pos, xs in ratios.items() if len(xs) >= 5}
+    for e in pool:
+        k = scale.get(POS.get(e["player"].get("defaultPositionId")))
+        if not k:
+            continue
+        for st in e["player"].get("stats", []):
+            if st.get("statSourceId") == 1:
+                for f in ("appliedTotal", "appliedAverage"):
+                    if st.get(f):
+                        st[f] *= k
+    print("  player pool: public projections scaled to league scoring %s" % {p: round(v, 2) for p, v in sorted(scale.items())}, flush=True)
+
+
+def player_pool(season, rostered=None):
+    """The top 1000 players by ownership with ESPN's projections. From the league (its own scoring) when that works;
+    ESPN's league endpoint has been returning an empty list, so then ESPN's public player list instead (standard PPR
+    scoring, close to the league's), with who's rostered taken from the league's own rosters."""
     filt = json.dumps({"players": {"filterSlotIds": {"value": [0, 2, 4, 6, 16, 17]}, "limit": 1000,
                                    "sortPercOwned": {"sortPriority": 1, "sortAsc": False}}})
-    return fetch(season, params=[("view", "kona_player_info")], headers={"X-Fantasy-Filter": filt}).get("players", [])
+    pool = fetch(season, params=[("view", "kona_player_info")], headers={"X-Fantasy-Filter": filt}).get("players", [])
+    POOL_SOURCE[season] = "league"
+    if not pool:
+        try:
+            url = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/%d/segments/0/leaguedefaults/3?view=kona_player_info" % season
+            req = urllib.request.Request(url, headers={"X-Fantasy-Filter": filt, "User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                pool = json.load(r).get("players", [])
+            POOL_SOURCE[season] = "public"
+            for e in pool:  # the public list doesn't know this league: mark who's on a roster here
+                e["onTeamId"] = (rostered or {}).get((e.get("player") or {}).get("id"), 0)
+                e["status"] = "ONTEAM" if e["onTeamId"] else "FREEAGENT"
+            print("  player pool: league list empty, using ESPN's public list (%d players)" % len(pool), flush=True)
+        except Exception as e:  # noqa: BLE001 - optional
+            print("  player pool: public list failed too (%s)" % e, flush=True)
+    return pool
 
 
 def player_info(season, ids):
@@ -515,7 +573,12 @@ def build_season(season, is_current, names):
     slot_counts = {int(k): int(v) for k, v in settings["rosterSettings"]["lineupSlotCounts"].items() if int(v) > 0}
 
     # -- player pool: position ranks (rest of season now; final finish for past seasons)
-    pool = player_pool(season)
+    pool = player_pool(season, {en["playerId"]: t["id"] for t in main["teams"] for en in (t.get("roster") or {}).get("entries", [])})
+    if POOL_SOURCE.get(season) == "public" and not over:
+        try:
+            scale_public_pool(pool, main, season)
+        except Exception as e:  # noqa: BLE001 - optional
+            print("  player pool: scaling skipped (%s)" % e, flush=True)
     by_pos, best_fa = defaultdict(list), {}
     actual = {}  # season points so far (or final) for everyone in the pool: draft review & rankings
     for e in pool:
@@ -530,6 +593,7 @@ def build_season(season, is_current, names):
             if not over and not e.get("onTeamId") and total > best_fa.get(pos, (0, 0))[0]:
                 best_fa[pos] = (total, line.get("appliedAverage") or 0.0)
     pos_rank = {pid: i + 1 for rows in by_pos.values() for i, (_, pid) in enumerate(sorted(rows, reverse=True))}
+    pool_player = {e["player"]["id"]: e["player"] for e in pool if e.get("player")}  # weekly projections for rosters
 
     # -- teams
     teams = {}
@@ -547,7 +611,7 @@ def build_season(season, is_current, names):
                 line = stat_line(pl, season, 1)
                 row["ros"] = round(line.get("appliedTotal") or 0.0, 1)
                 row["rosRank"] = pos_rank.get(row["id"])
-                row["_sim"] = {"rosTotal": line.get("appliedTotal") or 0.0, "rosAvg": line.get("appliedAverage") or 0.0,
+                row["_sim"] = {"rosTotal": line.get("appliedTotal") or 0.0, "rosAvg": line.get("appliedAverage") or 0.0, "weekly": weekly_proj(pl, season) or weekly_proj(pool_player.get(row["id"], {}), season),
                                "seasonAvg": stat_line(pl, season, 0).get("appliedAverage") or 0.0,
                                "injury": row["injury"], "proTeam": pl.get("proTeamId")}
             roster.append(row)
@@ -902,7 +966,7 @@ def add_free_agents(data, pool, season, latest, per_pos=25):
         if pos not in POWER_POSITIONS:
             continue
         line = stat_line(p, season, 1)
-        sim = {"rosTotal": line.get("appliedTotal") or 0.0, "rosAvg": line.get("appliedAverage") or 0.0,
+        sim = {"rosTotal": line.get("appliedTotal") or 0.0, "rosAvg": line.get("appliedAverage") or 0.0, "weekly": weekly_proj(p, season),
                "seasonAvg": stat_line(p, season, 0).get("appliedAverage") or 0.0,
                "injury": p.get("injuryStatus"), "proTeam": p.get("proTeamId")}
         wk, back = power.availability(sim, weeks, latest, 18, byes.get(p.get("proTeamId")))

@@ -27,6 +27,14 @@ STASH_RETURN_FACTOR = 0.85
 
 def availability(p, weeks, current, nfl_last, bye_week):
     """{week: projected points} for the fantasy weeks a player is expected to play, and a note."""
+    # ESPN's own projection for each week when it has published them (a 0 week = bye, injured or out)
+    weekly = {w: v for w, v in (p.get("weekly") or {}).items() if current <= w <= nfl_last and w != bye_week}
+    if p.get("injury") in ("OUT", "INJURY_RESERVE", "SUSPENSION"):
+        weekly.pop(current, None)  # ruled out now, whatever the projection says; later weeks keep ESPN's numbers
+    if any(v > 0 for v in weekly.values()):
+        play = sorted(w for w, v in weekly.items() if v > 0)
+        back = play[0] if play and play[0] > current else None
+        return {w: weekly[w] for w in play if w in weeks}, back
     nfl_weeks = [w for w in range(current, nfl_last + 1) if w != bye_week]
     total, avg = p["rosTotal"], p["rosAvg"]
     if total > 0 and avg > 0:

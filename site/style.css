@@ -2276,3 +2276,8 @@ h2 { font-size: 23px; font-stretch: var(--stretch-title); letter-spacing: -.005e
 .rp-list li.swapped { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .rp-bn { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rp-pts { flex: none; width: 54px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* projected lineups: a free-agent stand-in (your K/D-ST is on bye) and spots nobody can fill */
+.fa-tag { display: inline-block; margin-left: 5px; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 700; vertical-align: 1px;
+  border: 1px solid var(--accent-text); color: var(--accent-text); }
+.box-line.empty-slot .pn { font-style: italic; }
