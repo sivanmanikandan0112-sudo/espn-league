@@ -255,9 +255,6 @@
     }
     renderChrome();
     renderTicker();
-    if (MYBAR_IO) { MYBAR_IO.disconnect(); MYBAR_IO = null; }
-    const oldBar = document.getElementById("mybar");
-    if (oldBar) oldBar.remove();
     updateWhatsNewDot();
     if (tab === "playoffs") renderPlayoffs();
     else if (tab === "matchups") renderMatchups();
@@ -300,50 +297,6 @@
       (isCur && !L.over ? ` <span class="live-chip${live.on ? " on" : ""}" id="live-chip"></span>` : "");
     updateLiveChip();
     renderBanner();
-    tabIndicator();
-  }
-
-  // ---------------------------------------------------------------- your live matchup on the browser tab
-  // While your matchup is LIVE (same rule as its card: one of its starters is on the field now), the tab icon gets a
-  // red dot and the tab title starts with your score; an installed app's icon shows how many of your starters are
-  // playing. Everything goes back to normal as soon as it isn't live. Updated on every render and NFL status check.
-  const TAB = { key: "", base: null, icon: null };
-  function tabIndicator() {
-    const link = document.querySelector('link[rel="icon"]');
-    if (!link) return;
-    if (TAB.base == null) TAB.base = { href: link.getAttribute("href"), type: link.getAttribute("type") || "" };
-    let live = null;
-    try {
-      const me = state.season === IDX.current && L.isCurrent && !L.over ? myTeam(D) : null;
-      const wk = me && D.weeks.find(w => w.week === L.currentWeek && !w.final);
-      const g = wk && wk.games.find(x => x.sides.length === 2 && x.sides.some(sd => sd && sd.team === me.id));
-      const ms = g && matchupState(g, wk.week);
-      if (ms && ms.live) {
-        const mine = g.sides.find(sd => sd.team === me.id), opp = g.sides.find(sd => sd.team !== me.id);
-        const playing = mine.lineup.filter(p => p.slot !== "BE" && p.slot !== "IR" && nflState(p.team) === "in").length;
-        live = { mine: mine.pts, opp: opp.pts, playing };
-      }
-    } catch (_) { live = null; }
-    const base = document.title.replace(/^● [\d.]+–[\d.]+ · /, "");
-    document.title = live ? `● ${live.mine.toFixed(1)}–${live.opp.toFixed(1)} · ${base}` : base;
-    const key = live ? "live" : "off";
-    if ("setAppBadge" in navigator) {
-      try { if (live && live.playing) navigator.setAppBadge(live.playing); else navigator.clearAppBadge(); } catch (_) { /* not installed */ }
-    }
-    if (key === TAB.key) return;
-    TAB.key = key;
-    if (!live) { link.setAttribute("href", TAB.base.href); if (TAB.base.type) link.setAttribute("type", TAB.base.type); return; }
-    const draw = img => {
-      const c = document.createElement("canvas"); c.width = c.height = 64;
-      const x = c.getContext("2d");
-      x.drawImage(img, 0, 0, 64, 64);
-      x.beginPath(); x.arc(49, 15, 13, 0, 2 * Math.PI); x.fillStyle = "#ffffff"; x.fill();
-      x.beginPath(); x.arc(49, 15, 10, 0, 2 * Math.PI); x.fillStyle = "#e2522f"; x.fill();
-      if (TAB.key !== "live") return; // went back to normal while the icon loaded
-      link.setAttribute("type", "image/png"); link.setAttribute("href", c.toDataURL("image/png"));
-    };
-    if (TAB.icon && TAB.icon.complete) draw(TAB.icon);
-    else { TAB.icon = new Image(); TAB.icon.onload = () => draw(TAB.icon); TAB.icon.src = TAB.base.href; }
   }
 
   function footerNotes() {
@@ -1557,35 +1510,6 @@
     centerWeekStrip();
   }
 
-  // Your matchup, pinned to the top of the screen while you scroll Matchups during the week (once your card is out of
-  // view): both teams, scores, your win chance and the same LIVE / "N to play" / Final tag. Tap it to go back to
-  // your card. Only for the current week, with a claimed team.
-  let MYBAR_IO = null;
-  function myBar(wk, w) {
-    let bar = document.getElementById("mybar");
-    if (MYBAR_IO) { MYBAR_IO.disconnect(); MYBAR_IO = null; }
-    const me = wk && liveWeek(w) && !wk.final ? myTeam(D) : null;
-    const g = me && wk.games.find(x => x.sides.some(sd => sd && sd.team === me.id));
-    const card = g && main.querySelector(`.game [data-game="${g.id}"]`);
-    if (!g || !card || g.sides.length < 2) { if (bar) bar.remove(); return; }
-    const mine = g.sides.find(sd => sd.team === me.id), opp = g.sides.find(sd => sd.team !== me.id);
-    const ms = matchupState(g, w), tot = mine.winProb != null && opp.winProb != null ? (mine.winProb + opp.winProb) || 1 : null;
-    const pct = tot != null ? Math.round(100 * mine.winProb / tot) : null;
-    const ab = t => esc(String(t.abbrev || t.name || "?").toUpperCase().slice(0, 4));
-    if (!bar) { bar = document.createElement("button"); bar.type = "button"; bar.id = "mybar"; bar.className = "mybar"; document.body.appendChild(bar); }
-    bar.setAttribute("aria-label", `Your matchup: ${me.name} ${fmt(mine.pts)}, ${(teamById[opp.team] || {}).name} ${fmt(opp.pts)}${pct != null ? `, ${pct}% to win` : ""}. Go to it.`);
-    bar.innerHTML = `<span class="mb-team"><b>${ab(me)}</b><span class="mb-pts">${fmt(mine.pts)}</span></span><span class="mb-dash" aria-hidden="true"></span>
-      <span class="mb-team r"><span class="mb-pts">${fmt(opp.pts)}</span><b>${ab(teamById[opp.team] || {})}</b></span>
-      ${pct != null ? `<span class="mb-wp"><i style="--p:${pct}%"></i>${pct}%</span>` : ""}<span class="mb-st${ms.live ? " live" : ""}">${esc(ms.label)}</span>`;
-    bar.onclick = () => { card.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); card.focus({ preventScroll: true }); };
-    bar.classList.remove("on");
-    if ("IntersectionObserver" in window) {
-      const show = on => { bar.classList.toggle("on", on); bar.tabIndex = on ? 0 : -1; if (on) bar.removeAttribute("aria-hidden"); else bar.setAttribute("aria-hidden", "true"); };
-      show(false);
-      MYBAR_IO = new IntersectionObserver(([e]) => show(!e.isIntersecting), { threshold: 0 });
-      MYBAR_IO.observe(card);
-    }
-  }
   function renderMatchups() {
     if (state.sub === "bracket") { location.replace(href("playoffs", {}, "bracket")); return; } // the bracket moved to Playoffs
     if (state.sub === "pickem") { location.replace("#/games"); return; } // old link: pick'em moved to Games
@@ -1642,7 +1566,6 @@
       ${thisWeekStrip(w)}
       <div class="games">${games}</div>
       ${rootForSection(w)}`;
-    myBar(wk, w);
     const active = main.querySelector(".week-strip .active");
     if (active) active.scrollIntoView({ block: "nearest", inline: "center" });
     if (focusTeam && open) {  // arrived from the Record book: bring that game into view
@@ -2938,6 +2861,7 @@
         standard: "Standard ESPN scoring, no points per catch: 25 passing yards and 10 rushing/receiving yards per point, −2 per interception or lost fumble, no points for completions, no long-TD bonuses, field goals 3/4/5 by distance.",
         median: "Your league's scoring, plus a second result every week against the league's median score: finish in the top half for an extra win, the bottom half for an extra loss.",
         bestball: "Your league's scoring, but every team's best possible lineup from its roster counts automatically each week, so start/sit decisions don't matter.",
+        dflex: "Your league's scoring and real lineups, plus a second FLEX spot (RB, WR or TE) every week. It's filled by the bench player ESPN projected highest that week, the one a manager would most likely have started, and he counts with the points he really scored. Rosters stay as they were (in a real double-flex league people would roster more RB/WR depth).",
       };
       const vers = R.versions.filter(v => v.key !== "actual" && RULE_INFO[v.key]);
       const asked = state.params.get("rule");
@@ -5860,10 +5784,11 @@
   // Every feature added to the site, grouped by the day it went live (newest first). Add new features at the top.
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
+    ["2026-12-01", [
+      ["Double flex in the Rules lab", "Insights → What ifs → Rules lab", "See this season's standings if the league had a second FLEX spot. Each week it's filled by the bench RB, WR or TE ESPN projected highest, counted with his real points.", "#/insights/whatif?at=rules&rule=dflex"],
+    ]],
     ["2026-11-30", [
-      ["Your game on the browser tab", "Any page, while your matchup is LIVE", "While one of your matchup's starters is on the field, the League HQ tab gets a red dot and its title starts with your score, so you can follow along from another tab. If League HQ is installed on your home screen, its icon shows how many of your starters are playing (where your phone supports it).", "#/matchups"],
       ["Lineup replay", "Insights → What ifs", "Pick any team and finished week, swap starters for players who were on that roster, and see if a different lineup would have won. Best possible lineup fills in the highest-scoring legal lineup.", "#/insights/whatif?at=replay"],
-      ["Your score stays in view", "Matchups → Weekly", "During the week, scroll past your matchup and a slim bar with both scores, your win chance and LIVE / to play / Final stays at the top. Tap it to jump back.", "#/matchups"],
       ["Nicer loading and empty screens", "Every page", "Pages show the shape of what's coming while they load, and empty pages (no trades yet, no search results, every game played) say why and point to what to do next.", "#/"],
       ["A player's whole season", "Any player card (tap a player in a box score or Top performers)", "Player cards have a season tab: season points, points per game, best week and starts, a bar for every week (solid = started, outlined = bench, off = didn't play) with his average, and a week-by-week table with each stat line. Tap a bar to open that week.", "#/matchups"],
       ["LIVE only while someone's playing", "Matchups → Weekly, link previews", "A matchup's tag says LIVE only while one of its starters is on the field. Before or between games it shows how many starters are still to play (\"3 to play\"), and once everyone is done it says Final, with the count under each card.", "#/matchups"],
@@ -7192,7 +7117,6 @@
       NFL_STATUS.at = Date.now();
       // each game's state too (same request), for the player card's "Follow the game" line
       NFL_STATUS.games = Object.fromEntries((d.events || []).map(e => [String(e.id), [((e.status || {}).type || {}).state, ((e.status || {}).type || {}).shortDetail || ""]]));
-      tabIndicator();
     } catch (_) { /* unknown: fall back to the kickoff-time window */ }
   }
   function renderTicker() {

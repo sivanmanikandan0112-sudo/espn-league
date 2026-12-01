@@ -644,8 +644,25 @@ STANDARD = {3: 0.04, 4: 4, 19: 2, 20: -2, 24: 0.1, 25: 6, 26: 2, 42: 0.1, 43: 6,
 LEAGUE_ONLY = {1, 15, 35, 45, 53, 88, 198, 201}
 RULE_VERSIONS = [
     ("actual", "Your league"), ("half", "Half-PPR"), ("ppr", "Full PPR"), ("standard", "Standard"),
-    ("median", "+ median win"), ("bestball", "Best ball"),
+    ("median", "+ median win"), ("bestball", "Best ball"), ("dflex", "Double flex"),
 ]
+FLEX_POS = ("RB", "WR", "TE")
+
+
+def second_flex(lineup, prior):
+    """Who'd fill a second FLEX spot: the bench RB/WR/TE ESPN projected highest that week (who a manager would most
+    likely have started), or, when the week has no projections, the one with the best average in earlier weeks.
+    Never chosen by the points he went on to score."""
+    bench = [p for p in lineup if p["slot"] == "BE" and p["pos"] in FLEX_POS]
+    if not bench:
+        return None
+    proj = lambda p: p.get("_proj") if p.get("_proj") is not None else p.get("proj")
+    if any(proj(p) for p in bench):
+        return max(bench, key=lambda p: proj(p) or 0.0)
+    def avg(p):
+        h = prior.get(p["id"])
+        return h[0] / h[1] if h and h[1] else 0.0
+    return max(bench, key=avg) if any(avg(p) for p in bench) else None
 
 
 def rescore(p, st, ppr):
@@ -665,6 +682,7 @@ def rules_lab(season, player_stats, slot_counts):
         return None
     rec = {k: defaultdict(lambda: [0, 0, 0, 0.0]) for k, _ in RULE_VERSIONS}
     pos_pts = defaultdict(lambda: defaultdict(float))  # pos -> version -> points started
+    prior = {}  # player id -> [points, games] in the weeks before (double flex's fallback when there are no projections)
 
     def tally(ver, a, b, pa, pb):
         ra, rb = rec[ver][a], rec[ver][b]
@@ -694,12 +712,20 @@ def rules_lab(season, player_stats, slot_counts):
                         v[ver] += x
                         pos_pts[p["pos"]][ver] += x
                 v["bestball"] = optimal_points(s["lineup"], slot_counts)
+                extra = second_flex(s["lineup"], prior)
+                v["dflex"] = v["actual"] + ((extra or {}).get("pts") or 0.0)
                 sc.append((s["team"], v))
                 scores[s["team"]] = s["pts"]
             (a, va), (b, vb) = sc
-            for ver in ("actual", "half", "ppr", "standard", "bestball"):
+            for ver in ("actual", "half", "ppr", "standard", "bestball", "dflex"):
                 tally(ver, a, b, va[ver], vb[ver])
             tally("median", a, b, va["actual"], vb["actual"])
+        for g in w["games"]:  # this week's points join the history for the weeks after
+            for s in g["sides"]:
+                for p in s["lineup"]:
+                    if (p.get("pts") or 0) > 0:
+                        h = prior.setdefault(p["id"], [0.0, 0])
+                        h[0] += p["pts"]; h[1] += 1
         # + median: one more game each week against the league's middle score
         med = statistics.median(scores.values())
         for t, pts in scores.items():
