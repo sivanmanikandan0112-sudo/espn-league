@@ -38,6 +38,16 @@
     ? `<img class="logo ${cls || ""}" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-ini="${esc(initials(name))}">`
     : `<span class="logo ${cls || ""}">${esc(initials(name))}</span>`;
   const logo = t => logoImg(t.logo, t.name);
+  // Skeleton placeholders while something loads: gray shapes in the layout that's coming (rows or cards), with a soft
+  // shimmer (none for reduced motion). Screen readers hear the label instead.
+  const SK_ROW = '<div class="sk-row"><i class="sk-dot"></i><span class="sk-lines"><i class="sk-line w70"></i><i class="sk-line w40"></i></span><i class="sk-line sk-end"></i></div>';
+  const SK_CARD = '<div class="sk-card"><i class="sk-line w50"></i><i class="sk-line w90"></i><i class="sk-line w90"></i><i class="sk-line w30"></i></div>';
+  // An empty state that points somewhere: a short heading, a line of why, and the obvious next step(s).
+  //   actions: [{ label, href }] or [{ label, act }] (act = a data-empty-act value handled below)
+  const emptyBox = (title, body, actions) => `<div class="empty-box"><svg class="eb-ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12h8M12 8v8"/></svg>
+    <p class="eb-t">${title}</p>${body ? `<p class="eb-b">${body}</p>` : ""}${(actions || []).length ? `<div class="eb-acts">${actions.map((a, i) =>
+      a.href ? `<a class="cta${i ? " alt" : ""}" href="${esc(a.href)}">${esc(a.label)}</a>` : `<button type="button" class="cta${i ? " alt" : ""}" data-empty-act="${esc(a.act)}">${esc(a.label)}</button>`).join("")}</div>` : ""}</div>`;
+  const skel = (label, kind, n) => `<div class="skel skel-${kind || "list"}" role="status" aria-live="polite"><span class="visually-hidden">${esc(label)}</span>${(kind === "cards" ? SK_CARD : SK_ROW).repeat(n || (kind === "cards" ? 3 : 5))}</div>`;
   // The site's one icon set for interface controls (badge emoji stay: they're the badges' art). Line icons on a 24px
   // grid, 1.75 stroke, drawn in the text color and sized to the text (.ic). Always decorative: the control or a
   // visually hidden word carries the meaning.
@@ -245,6 +255,9 @@
     }
     renderChrome();
     renderTicker();
+    if (MYBAR_IO) { MYBAR_IO.disconnect(); MYBAR_IO = null; }
+    const oldBar = document.getElementById("mybar");
+    if (oldBar) oldBar.remove();
     updateWhatsNewDot();
     if (tab === "playoffs") renderPlayoffs();
     else if (tab === "matchups") renderMatchups();
@@ -663,7 +676,7 @@
   const pulseSection = () => pulseOn() ? `<section class="pulse-sec"><div class="section-head"><h2>League pulse</h2></div><div class="panel pulse">${pulseInner()}</div></section>` : "";
   const pulsePaint = () => document.querySelectorAll(".pulse").forEach(b => { b.innerHTML = pulseInner(); });
   function pulseInner() {
-    if (!PULSE.events) return '<p class="note">Loading…</p>';
+    if (!PULSE.events) return skel("Loading League pulse…", "list", 3);
     if (!PULSE.events.length) return '<p class="note">Nothing yet. Reactions, comments, game entries and trade block updates show up here.</p>';
     const list = PULSE.all ? PULSE.events : PULSE.events.slice(0, PULSE_SHOWN);
     return list.map(pulseLine).join("") + (PULSE.events.length > PULSE_SHOWN
@@ -929,7 +942,7 @@
           <label class="field">Sort by <select id="sort">${Object.entries(S).map(([k, [label]]) => `<option value="${k}"${k === state.sort ? " selected" : ""}>${label}</option>`).join("")}</select></label>
         </div>
         <div class="legend"><span>Team / ${esc(S[state.sort][0])}</span>${SEGS().map(p => `<span><i class="dot ${p}"></i>${p}</span>`).join("")}<span class="right">Bar numbers = position rank</span></div>
-        <div class="teams" id="teams">${shown.length ? shown.map(([t, i]) => teamCard(t, i, maxPos)).join("") : '<div class="empty">No team, manager or player matches that.</div>'}</div>
+        <div class="teams" id="teams">${shown.length ? shown.map(([t, i]) => teamCard(t, i, maxPos)).join("") : emptyBox(`Nothing matches “${esc(state.q)}”`, "Try part of a team name, a manager's first name or a player's last name.", [{ label: "Clear search", act: "clear-q" }])}</div>
         ${storyline()}
         <div class="pulse-phone">${pulseSection()}</div>
       </section>
@@ -1263,7 +1276,7 @@
     }
     const S = PS.data;
     if (!S || S.error) { main.innerHTML = head + playsSwitch("season") + `<div class="empty">${esc((S && S.error) || "Couldn't load the season's big plays.")}</div>`; return; }
-    if (!S.weeks.length) { main.innerHTML = head + playsSwitch("season") + '<div class="empty">No big plays recorded yet this season.</div>'; return; }
+    if (!S.weeks.length) { main.innerHTML = head + playsSwitch("season") + emptyBox("No big plays yet this season", "Touchdowns, long field goals, turnovers and big gains land here as games are played.", [{ label: "See this week's Watch guide", href: href("matchups", {}, "watch") }]); return; }
     const tn = id => { const t = teamById[id]; return t ? `<span class="tcell${isMine(t) ? " mine" : ""}">${logo(t)}<span class="tname">${esc(t.name)}</span></span>` : "?"; };
     const span = S.weeks.length === 1 ? `week ${S.weeks[0]}` : `weeks ${S.weeks[0]}–${S.weeks[S.weeks.length - 1]}`;
     const playRow = e => `<div class="rec"><span class="rec-v">+${e.delta.toFixed(1)}</span><span class="rec-who"><span class="slot ${esc(e.pos)}">${esc(e.pos)}</span><span><b>${esc(e.name)}</b> · ${esc(e.label)}<span class="team-mgr">${esc((teamById[e.team] || {}).name || "?")}${e.starter ? "" : " (bench)"}</span></span></span><a class="when" href="${href("matchups", { week: e.week, game: e.game, player: e.pid })}"><span>Wk ${e.week}</span><span class="go">Box score →</span></a></div>`;
@@ -1315,12 +1328,12 @@
     if (state.season !== IDX.current || !wk) { main.innerHTML = top + `<div class="empty">Big plays are kept for the current season only.${state.season !== IDX.current ? ` <a href="#/matchups/plays">Go to this week</a>` : ""}</div>`; return; }
     let all;
     if (live) {
-      if (!window.LIVE_FEED) { main.innerHTML = top + `<div class="empty">Loading this week's plays…</div>`; return; }
+      if (!window.LIVE_FEED) { main.innerHTML = top + skel("Loading this week's plays…"); return; }
       all = feedFor(w);
     } else {
       const P = PWK[w];
       if (!P || P === "busy") {
-        main.innerHTML = top + `<div class="empty">Loading week ${w}'s plays…</div>`;
+        main.innerHTML = top + skel(`Loading week ${w}'s plays…`);
         if (!P && LIVE_API_BASE()) {
           PWK[w] = "busy";
           pkApi("/plays?week=" + w).catch(() => ({ error: "Couldn't reach the server." })).then(d => {
@@ -1331,11 +1344,11 @@
         return;
       }
       if (P.error) { delete PWK[w]; main.innerHTML = top + `<div class="empty">${esc(P.error)}</div>`; return; }
-      if (!P.tracked) { main.innerHTML = top + `<div class="empty">No big plays were recorded for week ${w}.</div>`; return; }
+      if (!P.tracked) { main.innerHTML = top + emptyBox(`No big plays were recorded for week ${w}`, "Plays are tracked from the week the live feed started.", [{ label: `Week ${w} matchups`, href: href("matchups", { week: w }) }]); return; }
       all = P.events.map(e => Object.assign({ week: w }, e)).sort((a, b) => b.t - a.t);
     }
     const nflList = by === "nfl" ? nflGamesFor(w) : [];
-    if (nflList == null) { main.innerHTML = top + `<div class="empty">Loading week ${w}'s NFL games…</div>`; return; }
+    if (nflList == null) { main.innerHTML = top + skel(`Loading week ${w}'s NFL games…`, "cards"); return; }
     const toggle = `<div class="pg-by" role="tablist" aria-label="Group big plays">${[["nfl", "By NFL game"], ["fantasy", "By fantasy matchup"]].map(([k, lab]) =>
       `<a role="tab" aria-selected="${by === k}" class="${by === k ? "active" : ""}" href="${href("matchups", Object.assign({ by: k }, mWeekParam()), "plays")}">${lab}</a>`).join("")}</div>`;
     const foot = (n, link) => `<div class="pg-foot"><span>${n} big play${n === 1 ? "" : "s"}</span>${link || ""}</div>`;
@@ -1500,6 +1513,35 @@
     centerWeekStrip();
   }
 
+  // Your matchup, pinned to the top of the screen while you scroll Matchups during the week (once your card is out of
+  // view): both teams, scores, your win chance and the same LIVE / "N to play" / Final tag. Tap it to go back to
+  // your card. Only for the current week, with a claimed team.
+  let MYBAR_IO = null;
+  function myBar(wk, w) {
+    let bar = document.getElementById("mybar");
+    if (MYBAR_IO) { MYBAR_IO.disconnect(); MYBAR_IO = null; }
+    const me = wk && liveWeek(w) && !wk.final ? myTeam(D) : null;
+    const g = me && wk.games.find(x => x.sides.some(sd => sd && sd.team === me.id));
+    const card = g && main.querySelector(`.game [data-game="${g.id}"]`);
+    if (!g || !card || g.sides.length < 2) { if (bar) bar.remove(); return; }
+    const mine = g.sides.find(sd => sd.team === me.id), opp = g.sides.find(sd => sd.team !== me.id);
+    const ms = matchupState(g, w), tot = mine.winProb != null && opp.winProb != null ? (mine.winProb + opp.winProb) || 1 : null;
+    const pct = tot != null ? Math.round(100 * mine.winProb / tot) : null;
+    const ab = t => esc(String(t.abbrev || t.name || "?").toUpperCase().slice(0, 4));
+    if (!bar) { bar = document.createElement("button"); bar.type = "button"; bar.id = "mybar"; bar.className = "mybar"; document.body.appendChild(bar); }
+    bar.setAttribute("aria-label", `Your matchup: ${me.name} ${fmt(mine.pts)}, ${(teamById[opp.team] || {}).name} ${fmt(opp.pts)}${pct != null ? `, ${pct}% to win` : ""}. Go to it.`);
+    bar.innerHTML = `<span class="mb-team"><b>${ab(me)}</b><span class="mb-pts">${fmt(mine.pts)}</span></span><span class="mb-dash" aria-hidden="true"></span>
+      <span class="mb-team r"><span class="mb-pts">${fmt(opp.pts)}</span><b>${ab(teamById[opp.team] || {})}</b></span>
+      ${pct != null ? `<span class="mb-wp"><i style="--p:${pct}%"></i>${pct}%</span>` : ""}<span class="mb-st${ms.live ? " live" : ""}">${esc(ms.label)}</span>`;
+    bar.onclick = () => { card.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); card.focus({ preventScroll: true }); };
+    bar.classList.remove("on");
+    if ("IntersectionObserver" in window) {
+      const show = on => { bar.classList.toggle("on", on); bar.tabIndex = on ? 0 : -1; if (on) bar.removeAttribute("aria-hidden"); else bar.setAttribute("aria-hidden", "true"); };
+      show(false);
+      MYBAR_IO = new IntersectionObserver(([e]) => show(!e.isIntersecting), { threshold: 0 });
+      MYBAR_IO.observe(card);
+    }
+  }
   function renderMatchups() {
     if (state.sub === "bracket") { location.replace(href("playoffs", {}, "bracket")); return; } // the bracket moved to Playoffs
     if (state.sub === "pickem") { location.replace("#/games"); return; } // old link: pick'em moved to Games
@@ -1550,6 +1592,7 @@
       ${thisWeekStrip(w)}
       <div class="games">${games}</div>
       ${rootForSection(w)}`;
+    myBar(wk, w);
     const active = main.querySelector(".week-strip .active");
     if (active) active.scrollIntoView({ block: "nearest", inline: "center" });
     if (focusTeam && open) {  // arrived from the Record book: bring that game into view
@@ -1658,7 +1701,7 @@
     }
     if (!LIVE_API_BASE()) { main.innerHTML = head("Pick'em", "") + '<div class="empty">Pick\'em needs the live worker, which isn\'t set up.</div>'; return; }
     if (!PK.data || Date.now() - (PK.at || 0) > 60000) {
-      if (!PK.data) main.innerHTML = head("Pick'em", "") + '<div class="empty">Loading pick\'em…</div>';
+      if (!PK.data) main.innerHTML = head("Pick'em", "") + skel("Loading pick'em…", "cards");
       PK.data = await pkApi("/pickem");
       PK.at = Date.now();
       if (state.tab !== "games" || state.sub !== "") return;
@@ -1722,7 +1765,7 @@
     let body = "";
     if (P.open) {
       const sub = `Open · locks <b>${esc(lockText)}</b> at the week's first kickoff. Pick a winner for every matchup; you can change picks until the lock. Nobody sees anyone's picks until then.`;
-      const who = `<div class="panel pk-who">
+      const who = `<div class="panel pk-who">${PK.ready ? "" : '<p class="pk-intro"><b>Sign in once to play.</b> Your name and a 4-digit PIN work for all five games, reactions and trash talk, and match My team.</p>'}
         <label class="field">Who are you? <select id="pk-member"><option value="">Choose your name</option>${members.map(m => `<option value="${esc(m.id)}"${m.id === PK.member ? " selected" : ""}>${esc(m.name)}</option>`).join("")}</select></label>
         <label class="field">PIN <input id="pk-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4" pattern="[0-9]*" placeholder="4 digits" value="${esc(PK.pin)}"></label>
         <label class="field pk-remember"><input id="pk-remember" type="checkbox"${store.get("pk-pin", "") ? " checked" : ""}> Remember me on this device</label>
@@ -1777,7 +1820,7 @@
     if (state.season !== IDX.current) { main.innerHTML = head("") + `<div class="empty">Trivia runs in the current season. <a href="#/games/trivia">Go to this week's trivia</a></div>`; return; }
     if (!LIVE_API_BASE()) { main.innerHTML = head("") + '<div class="empty">Trivia needs the live worker, which isn\'t set up.</div>'; return; }
     if (!TV.data || Date.now() - TV.at > 60000) {
-      if (!TV.data) main.innerHTML = head("") + '<div class="empty">Loading this week\'s trivia…</div>';
+      if (!TV.data) main.innerHTML = head("") + skel("Loading this week's trivia…", "cards", 2);
       const d = await pkApi("/trivia");
       if (TV.data && d.week !== TV.data.week) { TV.sel = []; TV.result = null; TV.score = null; } // a new week's quiz
       TV.data = d; TV.at = Date.now();
@@ -1897,7 +1940,7 @@
     if (state.season !== IDX.current) { main.innerHTML = head("") + `<div class="empty">Pick 4 runs in the current season. <a href="#/games/pick4">Go to this week's Pick 4</a></div>`; return; }
     if (!LIVE_API_BASE()) { main.innerHTML = head("") + '<div class="empty">Pick 4 needs the live worker, which isn\'t set up.</div>'; return; }
     if (!P3.data || Date.now() - P3.at > 60000) {
-      if (!P3.data) main.innerHTML = head("") + '<div class="empty">Loading this week\'s players…</div>';
+      if (!P3.data) main.innerHTML = head("") + skel("Loading this week's players…");
       const d = await pkApi("/pick3").catch(() => ({ error: "Couldn't reach the server. Try again." }));
       if (P3.data && d.week !== P3.data.week) { P3.sel = {}; P3.saved = {}; P3.ready = false; P3.auto = false; }
       P3.data = d; P3.at = Date.now();
@@ -2073,7 +2116,7 @@
   // Same name + PIN (and "Remember me") as every other game; `prefix` keeps each page's form ids apart.
   function gameWho(prefix, ready, note) {
     const members = pkMembers();
-    return `<div class="panel pk-who">
+    return `<div class="panel pk-who">${ready ? "" : '<p class="pk-intro"><b>Sign in once to play.</b> Your name and a 4-digit PIN work for all five games, reactions and trash talk, and match My team.</p>'}
         <label class="field">Who are you? <select id="${prefix}-member"><option value="">Choose your name</option>${members.map(m => `<option value="${esc(m.id)}"${m.id === PK.member ? " selected" : ""}>${esc(m.name)}</option>`).join("")}</select></label>
         <label class="field">PIN <input id="${prefix}-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4" pattern="[0-9]*" placeholder="4 digits" value="${esc(PK.pin)}"></label>
         <label class="field pk-remember"><input id="${prefix}-remember" type="checkbox"${store.get("pk-pin", "") ? " checked" : ""}> Remember me on this device</label>
@@ -2133,7 +2176,7 @@
     const head = gameHead("rankem", "Rank 'em");
     if (state.season !== IDX.current) { main.innerHTML = head + `<div class="empty">Rank 'em runs in the current season. <a href="#/games/rankem">Go to this week's Rank 'em</a></div>`; return; }
     if (!LIVE_API_BASE()) { main.innerHTML = head + '<div class="empty">Rank \'em needs the live worker, which isn\'t set up.</div>'; return; }
-    if (!RK.data) main.innerHTML = head + '<div class="empty">Loading this week\'s players…</div>';
+    if (!RK.data) main.innerHTML = head + skel("Loading this week's players…");
     if (!(await gameLoad(RK, "rankem", "/rank", "/rank/mine", rkLoad))) return;
     if (RK.data && RK.data.players && (!RK.order.length || RK.order.some(id => !RK.data.players.find(p => p.id === id)))) RK.order = (RK.saved || RK.data.players.map(p => p.id)).slice();
     rankView();
@@ -2240,7 +2283,7 @@
     const head = gameHead("graph", "Guess the graph");
     if (state.season !== IDX.current) { main.innerHTML = head + `<div class="empty">Guess the graph runs in the current season. <a href="#/games/graph">Go to this week's graphs</a></div>`; return; }
     if (!LIVE_API_BASE()) { main.innerHTML = head + '<div class="empty">Guess the graph needs the live worker, which isn\'t set up.</div>'; return; }
-    if (!GG.data) main.innerHTML = head + '<div class="empty">Loading this week\'s graphs…</div>';
+    if (!GG.data) main.innerHTML = head + skel("Loading this week's graphs…", "cards");
     if (!(await gameLoad(GG, "graph", "/graph", "/graph/mine", ggLoad))) return;
     graphView();
   }
@@ -2655,9 +2698,9 @@
     ["schedule", "Schedule", ["schedule", "byes"]],
     ["lineups", "Lineups", ["efficiency", "autopilot"]],
     ["draft", "Draft", ["draft"]],
-    ["whatif", "What ifs", ["rules", "swap", "butterfly"]],
+    ["whatif", "What ifs", ["rules", "swap", "butterfly", "replay"]],
   ];
-  const INSIGHT_ALIAS = { close: "luck", upsets: "luck", projection: "luck", usage: "luck", injury: "luck", byes: "schedule", efficiency: "lineups", autopilot: "lineups", redraft: "draft", rules: "whatif", swap: "whatif", butterfly: "whatif" };
+  const INSIGHT_ALIAS = { close: "luck", upsets: "luck", projection: "luck", usage: "luck", injury: "luck", byes: "schedule", efficiency: "lineups", autopilot: "lineups", redraft: "draft", rules: "whatif", swap: "whatif", butterfly: "whatif", replay: "whatif" };
   function insightHas(k) {
     return ({
       build: () => scnGames().length > 0, form: () => D.teams.some(x => x.form), seeds: () => D.teams.some(x => x.odds && x.odds.seeds), projection: () => D.teams.some(x => x.vsProj), upsets: () => upsetModel().games > 0, injury: () => D.teams.some(x => x.injuries), usage: () => !!(D.nfl && D.nfl.teams && Object.keys(D.nfl.teams).length), autopilot: () => D.teams.some(x => x.autopilot && x.autopilot.weeks),
@@ -2665,12 +2708,13 @@
       redraft: () => !!(D.draft && D.draft.redraft), rules: () => !!(D.rulesLab && D.rulesLab.weeks),
       swap: () => !!(D.scheduleSwap && D.scheduleSwap.weeks),
       butterfly: () => D.weeks.some(w => w.final && w.week <= L.regularSeasonWeeks),
+      replay: () => D.weeks.some(w => w.final),
     }[k] || (() => true))();
   }
   function insightPartLabel(k) {
     if (k === "race") return D.teams.some(t => t.odds) ? "Playoff odds" : "Final results";
     return { build: "Scenario builder", seeds: "Seed odds", form: "Hot & cold", luck: "Luck", close: "Close games", upsets: "Upset tracker", projection: "Vs. projection", usage: "Vs. usage",
-      injury: "Injury toll", schedule: "Strength of schedule", byes: "Byes ahead", efficiency: "Efficiency", autopilot: "You vs. autopilot", rules: "Rules lab", swap: "Schedule swap", butterfly: "Butterfly effect" }[k] || k;
+      injury: "Injury toll", schedule: "Strength of schedule", byes: "Byes ahead", efficiency: "Efficiency", autopilot: "You vs. autopilot", rules: "Rules lab", swap: "Schedule swap", butterfly: "Butterfly effect", replay: "Lineup replay" }[k] || k;
   }
   function insightTabs() {
     return INSIGHT_GROUPS.filter(([, , keys]) => keys.some(insightHas)).map(([k, label]) => [k, label]);
@@ -3184,10 +3228,61 @@
 
     autopilot() { return autopilotSection(); },
 
+    // Lineup replay: pick a team and a finished week, swap starters for players who were on that roster, and see
+    // whether a different lineup would have won. Only real points; nothing here touches ESPN.
+    replay() {
+      const weeks = D.weeks.filter(w => w.final);
+      const mine = myTeam(D);
+      const tid = Number(state.params.get("team")) || (mine ? mine.id : D.teams[0].id);
+      const wk = weeks.find(w => w.week === Number(state.params.get("week"))) || weeks[weeks.length - 1];
+      const g = wk.games.find(x => x.sides.some(sd => sd && sd.team === tid));
+      const teamSel = `<label class="field">Team <select data-rp="team">${D.teams.slice().sort((a, b) => a.name.localeCompare(b.name)).map(t => `<option value="${t.id}"${t.id === tid ? " selected" : ""}>${esc(t.name)}${mine && t.id === mine.id ? " (you)" : ""}</option>`).join("")}</select></label>`;
+      const weekSel = `<label class="field">Week <select data-rp="week">${weeks.slice().reverse().map(w => `<option value="${w.week}"${w.week === wk.week ? " selected" : ""}>${w.week > L.regularSeasonWeeks ? "Playoffs, week" : "Week"} ${w.week}</option>`).join("")}</select></label>`;
+      const intro = { short: "Swap any starter for a player who was on the roster that week and see if you'd have won.", full: "Pick a team and a finished week. Each starting spot lists the players on that team's roster that week who could have played there (FLEX takes a RB, WR or TE), with the points they really scored. Change any of them and the score and result update. Best possible lineup fills in the highest-scoring legal lineup. Real points only; nothing here changes anything on ESPN." };
+      if (!g || g.sides.length < 2 || !g.sides.every(Boolean)) return section("Lineup replay", intro, `<div class="rp-controls">${teamSel}${weekSel}</div>` + emptyBox("No game to replay", `${esc(teamById[tid].name)} didn't play in week ${wk.week}.`, []));
+      const me = g.sides.find(sd => sd.team === tid), opp = g.sides.find(sd => sd.team !== tid);
+      const roster = me.lineup, starters = roster.filter(x => x.slot !== "BE" && x.slot !== "IR");
+      const flexOk = (drRulesSafe().flex[0] || ["RB", "WR", "TE"]);
+      const fits = (slot, x) => slot === "FLEX" ? flexOk.includes(x.pos) : slot === x.pos;
+      const key = `${tid}|${wk.week}`;
+      if (RP.key !== key) { RP.key = key; RP.pick = starters.map(x => String(x.id)); }
+      const byId = new Map(roster.map(x => [String(x.id), x]));
+      const realSlot = new Map(starters.map(x => [String(x.id), x.slot])); // who really started, and where
+      const score = ids => ids.reduce((a, id) => a + ((byId.get(id) || {}).pts || 0), 0);
+      const real = me.pts, oppPts = opp.pts;
+      const now = score(RP.pick);
+      const result = pts => pts > oppPts + 0.005 ? "W" : pts < oppPts - 0.005 ? "L" : "T";
+      const changed = RP.pick.some((id, i) => id !== String(starters[i].id));
+      const flip = result(now) !== result(real);
+      const rows = starters.map((x, i) => {
+        const cur = byId.get(RP.pick[i]);
+        const opts = roster.filter(y => fits(x.slot, y)) // anyone who fits; picking a player from another spot swaps the two
+          .sort((a, b) => b.pts - a.pts)
+          .map(y => { const was = realSlot.get(String(y.id)); // what really happened, wherever he's placed now
+            return `<option value="${y.id}"${String(y.id) === RP.pick[i] ? " selected" : ""}>${esc(y.name)} · ${fmt(y.pts)} (${was ? (was === "FLEX" && x.slot !== "FLEX" ? "started at FLEX" : was !== x.slot && x.slot === "FLEX" ? `started at ${was}` : "started") : "bench"})</option>`; }).join("");
+        return `<li class="${RP.pick[i] !== String(x.id) ? "swapped" : ""}"><span class="slot ${esc(x.slot === "FLEX" ? cur.pos : x.slot)}">${esc(x.slot)}</span>${pPhoto(cur)}
+          <select data-rp-slot="${i}" aria-label="${esc(x.slot)} spot">${opts}</select><b class="rp-pts">${fmt(cur.pts)}</b></li>`;
+      }).join("");
+      const bench = roster.filter(y => !RP.pick.includes(String(y.id))).sort((a, b) => b.pts - a.pts)
+        .map(y => `<li>${pPhoto(y)}<span class="rp-bn">${esc(y.name)} <span class="team-mgr">${esc(y.pos)}${y.slot === "IR" ? " · IR" : ""}</span></span><b class="rp-pts">${fmt(y.pts)}</b></li>`).join("");
+      const oppT = teamById[opp.team] || { name: "Opponent" };
+      const verdict = !changed ? `This is the lineup ${esc(teamById[tid].name)} really started. Change a spot to replay it.`
+        : flip ? `<b>That lineup ${result(now) === "W" ? "wins" : result(now) === "L" ? "loses" : "ties"}.</b> ${result(real) === "W" ? "The real lineup won" : result(real) === "L" ? "The real lineup lost" : "The real game was a tie"}, ${fmt(real)} to ${fmt(oppPts)}.`
+        : `Same result: ${result(now) === "W" ? "still a win" : result(now) === "L" ? "still a loss" : "still a tie"}, by ${Math.abs(now - oppPts).toFixed(2)}.`;
+      return section("Lineup replay", intro, `<div class="rp-controls">${teamSel}${weekSel}</div>
+        <div class="rp-score${flip ? " flip" : ""}" role="status">
+          <div><span>Real</span><b>${fmt(real)}</b><em class="rp-r ${result(real)}">${result(real)}</em></div>
+          <div class="rp-arrow" aria-hidden="true">→</div>
+          <div><span>Replay</span><b>${fmt(now)}</b><em class="rp-r ${result(now)}">${result(now)}</em></div>
+          <div class="rp-opp"><span>${esc(oppT.name)}</span><b>${fmt(oppPts)}</b></div></div>
+        <p class="rp-verdict">${verdict}</p>
+        <div class="rp-acts"><button type="button" class="cta" data-rp="best">Best possible lineup</button>${changed ? '<button type="button" class="cta alt" data-rp="reset">Reset to the real lineup</button>' : ""}</div>
+        <div class="rp-cols"><div><h3>Starters</h3><ol class="rp-list">${rows}</ol></div><div><h3>Bench</h3><ol class="rp-list rp-bench">${bench || '<li class="muted">Nobody left on the bench.</li>'}</ol></div></div>`);
+    },
     butterfly() {
       setTimeout(bfxHydrate, 0); // after the page is in place (not rAF: it pauses in background tabs)
       return section("Butterfly effect", { short: "Take away any one move and replay the season without it.", full: "Pick any waiver claim, free-agent pickup, drop or trade, and the regular season is replayed as if it never happened. Players the move brought in come out of every lineup they started for that team, and the open spot goes to whoever on the bench ESPN projected highest that week. Players it sent away come back with the points they really scored elsewhere, and start if ESPN projected them above the weakest starter they could replace. A player dropped and then picked up by another league team leaves that team too. Projections only, never hindsight, so it's the lineup the manager would have set. Someone who wasn't on any league roster can't be scored, so a player dropped to free agency doesn't come back. Finished regular-season weeks; standings by record, then points for." },
-        '<div id="bfx" class="bfx"><div class="empty">Loading every move of the season…</div></div>');
+        '<div id="bfx" class="bfx">' + skel("Loading every move of the season…") + '</div>');
     },
 
     draft() {
@@ -3214,6 +3309,46 @@
 
   };
 
+  const RP = { key: "", pick: [] };
+  const drRulesSafe = () => { try { return window.DraftEngine ? window.DraftEngine.rulesFrom(D.settings) : { flex: [["RB", "WR", "TE"]] }; } catch (_) { return { flex: [["RB", "WR", "TE"]] }; } };
+  // the best legal lineup from a roster: fixed spots first, then FLEX from what's left
+  function rpBest(slots, roster, flexOk) {
+    const used = new Set(), out = new Array(slots.length);
+    slots.forEach((slot, i) => { if (slot === "FLEX") return; const b = roster.filter(y => y.pos === slot && !used.has(y)).sort((a, c) => c.pts - a.pts)[0]; if (b) { used.add(b); out[i] = String(b.id); } });
+    slots.forEach((slot, i) => { if (slot !== "FLEX") return; const b = roster.filter(y => flexOk.includes(y.pos) && !used.has(y)).sort((a, c) => c.pts - a.pts)[0]; if (b) { used.add(b); out[i] = String(b.id); } });
+    return out;
+  }
+  main.addEventListener("change", e => {
+    if (state.tab !== "insights") return;
+    const t = e.target;
+    if (t.dataset.rp === "team" || t.dataset.rp === "week") {
+      const p = Object.fromEntries([...state.params]);
+      p[t.dataset.rp] = t.value; p.at = "replay";
+      history.replaceState(null, "", href("insights", p, "whatif"));
+      state.params = new URLSearchParams(p);
+      return renderKeepScroll(renderInsights);
+    }
+    if (t.dataset.rpSlot != null) {
+      const i = Number(t.dataset.rpSlot), prev = RP.pick[i];
+      RP.pick = RP.pick.slice(); RP.pick[i] = t.value;
+      const j = RP.pick.findIndex((id, k) => k !== i && id === t.value); // he was starting elsewhere: swap them
+      if (j >= 0) RP.pick[j] = prev;
+      renderKeepScroll(renderInsights);
+    }
+  });
+  main.addEventListener("click", e => {
+    if (state.tab !== "insights") return;
+    const b = e.target.closest("[data-rp]");
+    if (!b || b.tagName === "SELECT") return;
+    const w = D.weeks.find(x => String(x.week) === (main.querySelector('[data-rp="week"]') || {}).value);
+    const tid = Number((main.querySelector('[data-rp="team"]') || {}).value);
+    const sd = w && w.games.flatMap(g => g.sides).find(x => x && x.team === tid);
+    if (!sd) return;
+    const starters = sd.lineup.filter(x => x.slot !== "BE" && x.slot !== "IR");
+    if (b.dataset.rp === "reset") RP.pick = starters.map(x => String(x.id));
+    if (b.dataset.rp === "best") RP.pick = rpBest(starters.map(x => x.slot), sd.lineup, drRulesSafe().flex[0] || ["RB", "WR", "TE"]).map((id, i) => id || String(starters[i].id));
+    renderKeepScroll(renderInsights);
+  });
   function renderInsights() {
     const extra = Object.fromEntries([...state.params].filter(([k]) => k !== "season"));
     if (state.sub === "trades") { location.replace(href("trades")); return; } // trade grades moved to the Trades tab
@@ -3519,7 +3654,7 @@
     main.innerHTML = `<div class="section-head"><div><h1>Trade history <span class="pill">${D.trades.length} trades</span></h1>
         ${expl(`Every ${L.season} deal, graded by points scored in the new team's lineup.`, `Every deal that went through in ${L.season}, newest first, graded by points the received players scored in the new team's starting lineup for as long as they stayed. Bench points don't count: a trade only pays off if you play them.`)}</div></div>
       ${subnav("trades", TRADE_TABS, "")}
-      <div class="trades">${body || '<div class="empty">No trades this season.</div>'}</div>${D.trades.length > TR_SHOWN.n ? `<div class="tr-more"><button type="button" class="linkbtn" data-tr-more>Show ${Math.min(10, D.trades.length - TR_SHOWN.n)} more trades</button> <span class="muted">${TR_SHOWN.n} of ${D.trades.length} shown</span></div>` : ""}`;
+      <div class="trades">${body || emptyBox(`No trades yet in ${L.season}`, "When a trade goes through on ESPN it shows up here, graded by the points each side scores in its new lineup.", L.season === IDX.current && !L.over ? [{ label: "See the trade block", href: href("trades", {}, "block") }, { label: "Compare players", href: href("trades", {}, "compare") }] : [])}</div>${D.trades.length > TR_SHOWN.n ? `<div class="tr-more"><button type="button" class="linkbtn" data-tr-more>Show ${Math.min(10, D.trades.length - TR_SHOWN.n)} more trades</button> <span class="muted">${TR_SHOWN.n} of ${D.trades.length} shown</span></div>` : ""}`;
   }
   // ---------------------------------------------------------------- trade votes
   // "Who won this trade?" under each trade. Anyone can see the votes; voting needs a claimed team (My team), and
@@ -3625,7 +3760,7 @@
     const picker = (key, x) => `<label class="field cmp-field">${key === "a" ? "Player 1" : "Player 2"} <input type="search" class="cmp-in" data-cmp="${key}" list="cmp-list" placeholder="Type a name" autocomplete="off" value="${x ? esc(label(x)) : ""}"></label>`;
     const pickers = `<div class="cmp-pick">${picker("a", a)}<span class="cmp-vs">vs</span>${picker("b", b)}</div>
       <datalist id="cmp-list">${ids.map(id => M[id]).sort((p, q) => p.name.localeCompare(q.name)).map(x => `<option value="${esc(label(x))}"></option>`).join("")}</datalist>`;
-    main.innerHTML = head + pickers + `<div class="cmp-body">${a && b ? '<div class="empty">Loading stats…</div>' : '<div class="empty">Pick two players to compare. Tip: tap a player in any box score and choose "Compare with…".</div>'}</div>`;
+    main.innerHTML = head + pickers + `<div class="cmp-body">${a && b ? skel("Loading stats…", "list", 4) : '<div class="empty">Pick two players to compare. Tip: tap a player in any box score and choose "Compare with…".</div>'}</div>`;
     main.querySelectorAll(".cmp-in").forEach(inp => inp.addEventListener("change", () => {
       const v = inp.value.trim().toLowerCase();
       const hit = ids.find(id => label(M[id]).toLowerCase() === v) || ids.find(id => M[id].name.toLowerCase() === v) || ids.find(id => M[id].name.toLowerCase().includes(v));
@@ -3699,7 +3834,7 @@
     if (state.season !== IDX.current) { main.innerHTML = head + `<div class="empty">The trade block is for the current season. <a href="#/trades/block">Go to ${IDX.current}</a></div>`; return; }
     if (!LIVE_API_BASE()) { main.innerHTML = head + '<div class="empty">The trade block needs the live worker, which isn\'t set up.</div>'; return; }
     if (!TB.data || Date.now() - TB.at > 60000) {
-      if (!TB.data) main.innerHTML = head + '<div class="empty">Loading the trade block…</div>';
+      if (!TB.data) main.innerHTML = head + skel("Loading the trade block…", "cards");
       TB.data = await pkApi("/block");
       TB.at = Date.now();
       if (state.tab !== "trades" || state.sub !== "block") return;
@@ -3850,7 +3985,7 @@
   };
   function badgeTiles(memberId) {
     const shelf = badgeShelf(memberId);
-    if (!shelf.length) return `<div class="empty">No badges yet.</div>`;
+    if (!shelf.length) return emptyBox("No badges yet", "Badges are earned for things like a 150-point week, a perfect lineup or a win streak.", [{ label: "See every badge", href: href("history", {}, "badges") }]);
     return `<div class="bdg-shelf">${shelf.map(({ d, list }) => `<div class="bdg" title="${esc(d.desc)}">
       <span class="bdg-i" aria-hidden="true">${BADGE_ICON[d.id] || "🏅"}</span>
       <span class="bdg-t"><b>${esc(d.name)}${list.length > 1 ? ` <span class="bdg-n">×${list.length}</span>` : ""}</b>
@@ -4594,7 +4729,7 @@
       const pid = state.params.get("player") || "";
       setTimeout(() => fillPlayerHistory(main.querySelector(".ph-box"), pid), 0);
       return section("Player history", { short: "Every league team a player has been on, all seasons.", full: "Pick any player who has been on a league roster: every team that had him in any season, how he got there (drafted with the pick, traded for, picked up), when he left (dropped, traded away) and the points he scored in that team's starting lineup (bench points shown separately). Covers every season." },
-        `<label class="field ph-pick">Player <input id="ph-search" list="ph-list" type="search" placeholder="Type a name" autocomplete="off"></label><datalist id="ph-list"></datalist><div class="ph-box"><div class="empty">Loading…</div></div>`);
+        `<label class="field ph-pick">Player <input id="ph-search" list="ph-list" type="search" placeholder="Type a name" autocomplete="off"></label><datalist id="ph-list"></datalist><div class="ph-box">${skel("Loading player history…")}</div>`);
     },
     badges(H) {
       const B = H.badges;
@@ -4681,7 +4816,7 @@
       state.recMember = members.some(m => m.id === who) ? who : "";
       const pick = `<label class="field rec-pick">Record book <select id="rec-member"><option value="">Whole league</option>${members.map(m => `<option value="${esc(m.id)}"${m.id === state.recMember ? " selected" : ""}>${esc(m.name)}${m.active ? "" : " (former)"}</option>`).join("")}</select></label>`;
       if (state.recMember) {
-        const box = `<div class="rec-mine" data-rec-member="${esc(state.recMember)}"><div class="empty">Loading…</div></div>`;
+        const box = `<div class="rec-mine" data-rec-member="${esc(state.recMember)}">${skel("Loading the record book…", "list", 4)}</div>`;
         setTimeout(() => fillPersonalBook(main.querySelector(".rec-mine")), 0);
         return pick + box;
       }
@@ -5227,7 +5362,7 @@
     }
     const M = watchModel(w);
     if (!M) { main.innerHTML = head + `<div class="empty">No NFL games found for week ${w}.</div>`; return; }
-    if (M.loading) { main.innerHTML = head + `<div class="empty">Loading week ${w}'s NFL games…</div>`; return; }
+    if (M.loading) { main.innerHTML = head + skel(`Loading week ${w}'s NFL games…`, "cards"); return; }
     if (M.error) { main.innerHTML = head + `<div class="empty">Couldn't reach ESPN for week ${w}'s NFL games. Try again in a bit.</div>`; delete NFLWK[state.season + ":" + w]; return; }
     const me = myTeam();
     const card = g => {
@@ -5264,7 +5399,7 @@
     const done = M.games.filter(g => g.state === "final" && g.starters);
     const none = M.games.filter(g => !g.starters);
     main.innerHTML = head + futNote +
-      (top.length ? section("Must-watch", "", `<div class="wg-list">${top.map(card).join("")}</div>`) : `<div class="empty">Every game with league starters has been played this week.</div>`) +
+      (top.length ? section("Must-watch", "", `<div class="wg-list">${top.map(card).join("")}</div>`) : emptyBox("Every game with league starters has been played", "The week's scores are in.", [{ label: "Final scores", href: href("matchups", { week: w }) }].concat(w < L.finalWeek ? [{ label: `Week ${w + 1} Watch guide`, href: href("matchups", { week: w + 1 }, "watch") }] : []))) +
       Object.entries(days).map(([d, gs]) => section(esc(d), "", `<div class="wg-list">${gs.map(card).join("")}</div>`)).join("") +
       (done.length ? section("Already played", "", `<div class="wg-list">${done.map(card).join("")}</div>`) : "") +
       (none.length ? `<p class="sub">No league starters: ${none.map(g => esc(g.away + " at " + g.home)).join(", ")}.</p>` : "");
@@ -5459,12 +5594,12 @@
     const parts = {
       glance, week, watch, byes, schedule, roster,
       moved: cur && t.moved ? section("Why your power moved", "", movedHtml(t)) : "",
-      news: cur ? section("Player news", "The latest from ESPN on your players. New since your last visit is marked.", '<div class="me-news-box"><div class="empty">Loading…</div></div>') : "",
+      news: cur ? section("Player news", "The latest from ESPN on your players. New since your last visit is marked.", '<div class="me-news-box">' + skel("Loading player news…", "list", 3) + '</div>') : "",
       waivers: waiverTargets(t),
       root: cur && L.rootFor ? rootForHtml(t.id) : "",
-      style: section("Your manager style", { short: "How you actually run your team, from ESPN's log of every move.", full: "Built from ESPN's log of every move this season (pickups, drops, lineup changes, trades, with the time each was made), compared with the rest of the league. Your type comes from the two things that set you furthest apart from everyone else. Times are Eastern." }, '<div class="ms-box"><div class="empty">Loading…</div></div>'),
+      style: section("Your manager style", { short: "How you actually run your team, from ESPN's log of every move.", full: "Built from ESPN's log of every move this season (pickups, drops, lineup changes, trades, with the time each was made), compared with the rest of the league. Your type comes from the two things that set you furthest apart from everyone else. Times are Eastern." }, '<div class="ms-box">' + skel("Loading your manager style…", "list", 3) + '</div>'),
       badges: IDX.history.badges ? section(`Your badges <a class="wk-link" href="${href("history", {}, "badges")}">all badges ›</a>`, "Earned across every season you've played.", badgeTiles(ME.member)) : "",
-      records: section(`Your record book <a class="wk-link" href="${href("history", { member: ME.member }, "records")}">full record book ›</a>`, "Your bests and worsts across every season you've played. Tap one for the box score.", `<div class="me-recs-box" data-rec-member="${esc(ME.member)}"><div class="empty">Loading…</div></div>`),
+      records: section(`Your record book <a class="wk-link" href="${href("history", { member: ME.member }, "records")}">full record book ›</a>`, "Your bests and worsts across every season you've played. Tap one for the box score.", `<div class="me-recs-box" data-rec-member="${esc(ME.member)}">${skel("Loading your record book…", "list", 4)}</div>`),
     };
     const lay = meLayout();
     const shown = k => parts[k] && !lay.hidden.includes(k);
@@ -5676,6 +5811,9 @@
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
     ["2026-11-30", [
+      ["Lineup replay", "Insights → What ifs", "Pick any team and finished week, swap starters for players who were on that roster, and see if a different lineup would have won. Best possible lineup fills in the highest-scoring legal lineup.", "#/insights/whatif?at=replay"],
+      ["Your score stays in view", "Matchups → Weekly", "During the week, scroll past your matchup and a slim bar with both scores, your win chance and LIVE / to play / Final stays at the top. Tap it to jump back.", "#/matchups"],
+      ["Nicer loading and empty screens", "Every page", "Pages show the shape of what's coming while they load, and empty pages (no trades yet, no search results, every game played) say why and point to what to do next.", "#/"],
       ["A player's whole season", "Any player card (tap a player in a box score or Top performers)", "Player cards have a season tab: season points, points per game, best week and starts, a bar for every week (solid = started, outlined = bench, off = didn't play) with his average, and a week-by-week table with each stat line. Tap a bar to open that week.", "#/matchups"],
       ["LIVE only while someone's playing", "Matchups → Weekly, link previews", "A matchup's tag says LIVE only while one of its starters is on the field. Before or between games it shows how many starters are still to play (\"3 to play\"), and once everyone is done it says Final, with the count under each card.", "#/matchups"],
     ]],
@@ -5875,6 +6013,7 @@
       ["rules", "Rules lab", "Insights → What ifs", "#/insights/whatif", "This season's standings under other scoring and formats (PPR, half PPR, standard, a median game, best ball), with the same lineups and real stats rescored.", ["Rules lab"]],
       ["careerluck", "Career luck", "History → Champions & standings", "#/history", "Each manager's regular-season wins minus the wins their all-play record predicts, added up across every season they've played.", ["Career luck"]],
       ["nemesis", "Nemesis players", "History → Record book, My team", "#/history/records", "The NFL players who've scored the most points against you all-time, counting only games where they were in your opponent's starting lineup.", []],
+      ["replay", "Lineup replay", "Insights → What ifs", "#/insights/whatif?at=replay", "Pick a team and a finished week, swap starters for players on that roster, and see whether a different lineup would have won. Best possible lineup fills in the highest-scoring legal lineup.", ["Lineup replay"]],
       ["swap", "Schedule swap", "Insights → What ifs", "#/insights/whatif?at=swap", "Each team's record if it had played every other team's schedule, using its real weekly scores.", ["Schedule swap"]],
     ]],
     ["My team & trades", [
@@ -5914,11 +6053,17 @@
       <input id="gl-q" type="search" class="gl-q" placeholder="Search terms (e.g. luck, autopilot)" value="${esc(q)}" autocomplete="off">
       ${groups.length ? groups.map(([g, items]) => `<section class="gl-group"><h2>${esc(g)}</h2><dl class="gl-list">${items.map(([id, term, where, link, text]) =>
         `<div class="gl-item${id === focus ? " on" : ""}" id="gl-${id}"><dt>${esc(term)} <a class="gl-where" href="${esc(link)}">${esc(where)} ›</a></dt><dd>${esc(text)}</dd></div>`).join("")}</dl></section>`).join("")
-        : '<div class="empty">No terms match.</div>'}`;
+        : emptyBox(`No terms match “${esc(q)}”`, "Try a shorter word, like luck, odds or bench.", [{ label: "Clear search", act: "clear-gl" }])}`;
     if (focus) { const el = document.getElementById("gl-" + focus); if (el) el.scrollIntoView({ block: "center" }); }
     if (GL_FOCUS) { const qi = document.getElementById("gl-q"); qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); GL_FOCUS = false; }
   }
   let GL_FOCUS = false;
+  main.addEventListener("click", e => {
+    const b = e.target.closest("[data-empty-act]");
+    if (!b) return;
+    if (b.dataset.emptyAct === "clear-q") { state.q = ""; renderStandings(); const q = document.getElementById("q"); if (q) q.focus(); }
+    if (b.dataset.emptyAct === "clear-gl") { const p = new URLSearchParams(state.params); p.delete("q"); location.hash = "#/glossary" + (p.toString() ? "?" + p : ""); GL_FOCUS = true; }
+  });
   main.addEventListener("input", e => {
     if (e.target.id !== "gl-q") return;
     GL_FOCUS = true;
@@ -6648,8 +6793,8 @@
         <button type="button" role="tab" id="pc-t-week" aria-controls="pc-week" aria-selected="${seasonFirst ? "false" : "true"}" tabindex="${seasonFirst ? -1 : 0}" data-pc-tab="week">Week ${week}</button>
         <button type="button" role="tab" id="pc-t-season" aria-controls="pc-season" aria-selected="${seasonFirst ? "true" : "false"}" tabindex="${seasonFirst ? 0 : -1}" data-pc-tab="season">${L.season} season</button></div>
       <div id="pc-week" role="tabpanel" aria-labelledby="pc-t-week"${seasonFirst ? " hidden" : ""}>
-      ${gameLinks(p, week)}${(() => { const h = inGameNews(p.id, week); return h ? `<div class="stat-hurt ${h.s}"><b>${h.s === "hurt" ? "Left the game" : "Back in the game"}</b> · ${esc(h.h)} <span class="muted">${new Date(h.t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span></div>` : ""; })()}<div class="stat-body"><div class="empty">Loading stats…</div></div>${usagePanel(p.id)}</div>
-      <div id="pc-season" role="tabpanel" aria-labelledby="pc-t-season"${seasonFirst ? "" : " hidden"}><div class="empty">Loading the season…</div></div>
+      ${gameLinks(p, week)}${(() => { const h = inGameNews(p.id, week); return h ? `<div class="stat-hurt ${h.s}"><b>${h.s === "hurt" ? "Left the game" : "Back in the game"}</b> · ${esc(h.h)} <span class="muted">${new Date(h.t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span></div>` : ""; })()}<div class="stat-body">${skel("Loading stats…", "list", 4)}</div>${usagePanel(p.id)}</div>
+      <div id="pc-season" role="tabpanel" aria-labelledby="pc-t-season"${seasonFirst ? "" : " hidden"}>${skel("Loading the season…", "list", 4)}</div>
       <div class="stat-actions"><a class="cta stat-cmp" href="${href("trades", { a: p.id }, "compare")}">Compare with…</a>
         <a class="linkbtn" href="${href("history", { player: p.id }, "players")}">League history ›</a></div>
       <button type="button" class="linkbtn share-close">Close</button></div>`;
