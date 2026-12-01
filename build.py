@@ -504,10 +504,33 @@ def week_stats(entry, season, week):
     p = entry["playerPoolEntry"]["player"]
     for s in p.get("stats", []):
         if s.get("statSourceId") == 0 and s.get("scoringPeriodId") == week and s.get("seasonId") == season:
-            applied = {k: round(v, 2) for k, v in (s.get("appliedStats") or {}).items() if v}
-            raw = {k: round(v, 2) for k, v in (s.get("stats") or {}).items() if v and (int(k) in STAT_LINE_IDS or k in applied)}
-            return {"r": raw, "a": applied}
+            return _stat_blob(s)
     return None
+
+
+def _stat_blob(s):
+    applied = {k: round(v, 2) for k, v in (s.get("appliedStats") or {}).items() if v}
+    raw = {k: round(v, 2) for k, v in (s.get("stats") or {}).items() if v and (int(k) in STAT_LINE_IDS or k in applied)}
+    return {"r": raw, "a": applied}
+
+
+def off_lineup_weeks(season, ids, player_stats, on_lineup, last_week):
+    """Players on a league roster now: their real stat line for the weeks they weren't on any league lineup (free
+    agent or on waivers then), marked "f", so the season player card can show every week he played."""
+    ids, added = sorted(ids), 0
+    for i in range(0, len(ids), 50):
+        filt = json.dumps({"players": {"filterIds": {"value": ids[i:i + 50]},
+                                       "filterStatsForTopScoringPeriodIds": {"value": 17, "additionalValue": ["00%d" % season, "10%d" % season]}}})
+        for e in fetch(season, params=[("view", "kona_playercard")], headers={"X-Fantasy-Filter": filt}).get("players", []):
+            p = e.get("player") or {}
+            for s in p.get("stats", []):
+                w = s.get("scoringPeriodId") or 0
+                if s.get("statSourceId") != 0 or s.get("seasonId") != season or s.get("statSplitTypeId") != 1 \
+                        or not 1 <= w <= last_week or (w, p.get("id")) in on_lineup:
+                    continue
+                player_stats["%d|%d" % (w, p["id"])] = dict(_stat_blob(s), f=1)
+                added += 1
+    print("  season cards: %d off-lineup weeks for %d rostered players" % (added, len(ids)), flush=True)
 
 
 def _iso(ms):
@@ -637,6 +660,7 @@ def build_season(season, is_current, names):
     weeks = []
     names_seen = {}
     player_stats = {}  # "week|player id" -> {r: raw stats, a: points per stat}; written to its own file
+    on_lineup = set()  # (week, player id) for every player on a league lineup that week
     for w in [p for p in matchup_periods if p <= current_week]:
         print("  week %d" % w, flush=True)
         data = fetch(season, params=[("view", "mMatchupScore"), ("view", "mBoxscore"), ("scoringPeriodId", w)])
@@ -679,6 +703,7 @@ def build_season(season, is_current, names):
                     for r in lineup:
                         r["_proj"] = round(week_proj.get(r["id"], 0.0), 1)
                 for e in entries:
+                    on_lineup.add((w, e["playerId"]))
                     st = week_stats(e, season, w)
                     if st:
                         player_stats["%d|%d" % (w, e["playerId"])] = st
@@ -714,6 +739,11 @@ def build_season(season, is_current, names):
                      for m in main.get("schedule", []) if not over and m["matchupPeriodId"] > current_week],
         "_stats": player_stats,
     }
+    if is_current and not over:
+        try:
+            off_lineup_weeks(season, {r["id"] for t in teams.values() for r in t["roster"]}, player_stats, on_lineup, latest)
+        except Exception as e:  # noqa: BLE001 - optional: the card falls back to league weeks only
+            print("  season cards: off-lineup weeks skipped (%s)" % e, flush=True)
 
     # -- power / position strength
     if not over:

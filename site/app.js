@@ -5810,6 +5810,7 @@
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
     ["2026-12-01", [
+      ["Free-agent weeks on season cards", "Any player card → season tab", "A player's season now shows every week he played, not just weeks on a league team. Bars are solid when he started, outlined on a bench, and striped when he was a free agent, so a waiver pickup's whole season is there.", "#/matchups"],
       ["Smarter projected lineups", "Matchups → future weeks", "Future weeks use ESPN's projection for that exact week, so players on bye (kickers and defenses too) sit out. If a team has nobody healthy for a spot, the best free agent projected that week fills it, tagged \"free agent\"; if there's none, the spot shows empty.", "#/matchups"],
       ["Monday night comebacks and nail-biters", "History → Record book", "Two new records: the biggest deficits overcome on Monday night (who was behind going into it, and by how much), and the highest-scoring games decided by 3 points or less. Your record book has your own.", "#/history/records"],
       ["Double flex in the Rules lab", "Insights → What ifs → Rules lab", "See this season's standings if the league had a second FLEX spot. Each week it's filled by the bench RB, WR or TE ESPN projected highest, counted with his real points.", "#/insights/whatif?at=rules&rule=dflex"],
@@ -6730,9 +6731,9 @@
   }
 
   // ---------------------------------------------------------------- player card: the whole season
-  // Every week of the season for one player: points, where he was (started or benched for a league team, or not on
-  // one), and his stat line. Points come from the box scores; stat lines from the season's stats file, which only
-  // has weeks he was on a league lineup.
+  // Every week of the season for one player: points, where he was (started or benched for a league team, or a free
+  // agent), and his stat line. Points come from the box scores; stat lines from the season's stats file, which has
+  // his league-lineup weeks and, for players on a league roster now, the weeks he was a free agent (marked f).
   async function playerSeason(pid) {
     let stats = {};
     try { stats = await loadStats(L.season); } catch (_) { /* points still come from box scores */ }
@@ -6742,15 +6743,17 @@
       w.games.forEach(g => g.sides.forEach(sd => (sd.lineup || []).forEach(x => { if (String(x.id) === String(pid)) at = { x, team: sd.team }; })));
       const st = stats[w.week + "|" + pid] || null;
       const pts = at ? at.x.pts : st ? Object.values(st.a).reduce((a, b) => a + b, 0) : null;
-      const status = !at ? "none" : at.x.slot === "BE" || at.x.slot === "IR" ? "bench" : "start";
+      const status = !at ? (st && st.f ? "fa" : "none") : at.x.slot === "BE" || at.x.slot === "IR" ? "bench" : "start";
       return { week: w.week, pts, status, team: at ? at.team : null, st, final: w.final, played: (!!st && Object.keys(st.r || {}).length > 0) || (pts != null && Math.abs(pts) > 0.01) };
     });
   }
   function seasonPanel(p, rows, curWeek) {
+    const anyFa = rows.some(r => r.status === "fa" && r.played);  // we have his free-agent weeks, so a gap is a week with no game
+    const noneText = anyFa ? "no game (bye)" : "not on a league team";
     const played = rows.filter(r => r.played), total = played.reduce((a, r) => a + r.pts, 0);
     const avg = played.length ? total / played.length : 0;
     const best = played.slice().sort((a, b) => b.pts - a.pts)[0];
-    const started = rows.filter(r => r.status === "start").length, onTeam = rows.filter(r => r.status !== "none").length;
+    const started = rows.filter(r => r.status === "start").length, onTeam = rows.filter(r => r.status === "start" || r.status === "bench").length;
     const tiles = `<div class="pc-tiles">
       <div><span>Season</span><b>${total.toFixed(1)}</b><small>${played.length} game${played.length === 1 ? "" : "s"}</small></div>
       <div><span>Per game</span><b>${avg.toFixed(1)}</b><small>pts</small></div>
@@ -6762,7 +6765,8 @@
     const y = v => top + ih - (Math.max(0, v) / max) * ih, step = (W - left - right) / rows.length, bw = Math.min(18, step - 5);
     const ticks = [0, max / 2, max].map(v => `<g class="pc-tick"><line x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/><text x="${left - 6}" y="${y(v) + 3.5}" text-anchor="end">${Math.round(v)}</text></g>`).join("");
     const who = r => r.team ? esc((teamById[r.team] || {}).name || "") : "";
-    const label = r => `Week ${r.week}: ${r.status === "none" ? "not on a league team" : !r.played ? `didn't play (bye or out), ${r.status === "bench" ? "on the bench for" : "in the lineup for"} ${who(r)}` : `${r.pts.toFixed(1)} pts, ${r.status === "bench" ? "on the bench for" : "started for"} ${who(r)}`}${r.st ? ". " + statLine(p.pos, r.st.r) : ""}`;
+    const label = r => `Week ${r.week}: ${r.status === "none" ? noneText : r.status === "fa" ? (r.played ? `${r.pts.toFixed(1)} pts as a free agent (not on a league team)` : "didn't play, a free agent")
+      : !r.played ? `didn't play (bye or out), ${r.status === "bench" ? "on the bench for" : "in the lineup for"} ${who(r)}` : `${r.pts.toFixed(1)} pts, ${r.status === "bench" ? "on the bench for" : "started for"} ${who(r)}`}${r.st && r.played ? ". " + statLine(p.pos, r.st.r) : ""}`;
     const bars = rows.map((r, i) => {
       const cx = left + step * i + step / 2, x = cx - bw / 2;
       const body = r.status === "none" || r.pts == null ? `<text class="pc-none" x="${cx}" y="${top + ih - 3}" text-anchor="middle">–</text>`
@@ -6774,13 +6778,14 @@
         <text class="pc-x" x="${cx}" y="${H - 9}" text-anchor="middle">${r.week}</text></g>`;
     }).join("");
     const avgLine = played.length ? `<line class="pc-avg" x1="${left}" x2="${W - right}" y1="${y(avg)}" y2="${y(avg)}"/>` : "";
-    const chart = `<figure class="pc-chart"><div class="wc-legend" aria-hidden="true"><span><i class="sw won"></i>Started</span><span><i class="sw lost"></i>Bench</span><span><i class="sw med"></i>His average</span><span>– not on a team</span></div>
-      <svg viewBox="0 0 ${W} ${H}" role="group" aria-label="${esc(p.name)}'s points each week">${ticks}${bars}${avgLine}</svg>
+    const chart = `<figure class="pc-chart"><div class="wc-legend" aria-hidden="true"><span><i class="sw won"></i>Started</span><span><i class="sw lost"></i>Bench</span>${anyFa ? '<span><i class="sw fa"></i>Free agent</span>' : ""}<span><i class="sw med"></i>His average</span><span>– ${anyFa ? "no game" : "not on a team"}</span></div>
+      <svg viewBox="0 0 ${W} ${H}" role="group" aria-label="${esc(p.name)}'s points each week">${anyFa ? '<defs><pattern id="pc-fa" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="pc-fa-bg" width="4" height="4"/><line class="pc-fa-ln" x1="0" y1="0" x2="0" y2="4"/></pattern></defs>' : ""}${ticks}${bars}${avgLine}</svg>
       <p class="pc-detail" aria-hidden="true">Tap a week to open it.</p></figure>`;
     const table = `<table class="stat-tbl pc-tbl"><thead><tr><th>Wk</th><th>Stat line</th><th class="n">Pts</th></tr></thead><tbody>${rows.slice().reverse().map(r =>
-      `<tr class="${r.status}${r.week === curWeek ? " cur" : ""}"><td>${r.week}</td><td>${r.status === "none" ? '<span class="muted">Not on a league team</span>' : `${r.st ? esc(statLine(p.pos, r.st.r)) || "No stats" : r.played ? "" : '<span class="muted">Didn\'t play (bye or out)</span>'}<span class="team-mgr">${r.status === "bench" ? "Bench" : "Started"} · ${who(r)}</span>`}</td>
+      `<tr class="${r.status}${r.week === curWeek ? " cur" : ""}"><td>${r.week}</td><td>${r.status === "none" ? `<span class="muted">${anyFa ? "No game (bye)" : "Not on a league team"}</span>`
+        : r.status === "fa" ? `${r.played && r.st ? esc(statLine(p.pos, r.st.r)) || "No stats" : '<span class="muted">Didn\'t play</span>'}<span class="team-mgr">Free agent</span>` : `${r.st ? esc(statLine(p.pos, r.st.r)) || "No stats" : r.played ? "" : '<span class="muted">Didn\'t play (bye or out)</span>'}<span class="team-mgr">${r.status === "bench" ? "Bench" : "Started"} · ${who(r)}</span>`}</td>
         <td class="n"><b>${r.pts != null && r.status !== "none" ? r.pts.toFixed(1) : "–"}</b></td></tr>`).join("")}</tbody></table>`;
-    return tiles + chart + table + `<p class="note">Points from this league's box scores, so they count only weeks he was on a league team.</p>`;
+    return tiles + chart + table + `<p class="note">Points in this league's scoring. Weeks on a league team come from its box scores; free-agent weeks${anyFa ? "" : " (shown for players on a league roster now)"} from his stat line that week.</p>`;
   }
 
   async function openPlayerStats(pid, week, seasonFirst) {

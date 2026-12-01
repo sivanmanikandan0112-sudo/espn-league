@@ -2210,6 +2210,12 @@ h2 { font-size: 23px; font-stretch: var(--stretch-title); letter-spacing: -.005e
 .pc-hit { fill: transparent; }
 .pc-bar.start { fill: var(--accent); }
 .pc-bar.bench { fill: var(--surface); stroke: var(--chart-loss); stroke-width: 2; }
+.pc-chart .wc-legend span { white-space: nowrap; }
+.pc-bar.fa { fill: url(#pc-fa); stroke: var(--ink-2); stroke-width: 1; }
+.pc-fa-bg { fill: var(--surface); }
+.pc-fa-ln { stroke: var(--ink-2); stroke-width: 1.6; }
+.wc-legend .sw.fa { background: repeating-linear-gradient(45deg, var(--ink-2) 0 1.5px, var(--surface) 1.5px 4px); border: 1px solid var(--ink-2); }
+.pc-tbl tr.fa td:last-child b { color: var(--ink-2); font-weight: 600; }
 .pc-none { fill: var(--ink-2); font-size: 12px; font-weight: 700; }
 .pc-off { fill: var(--ink-2); font-size: 9px; font-weight: 700; }
 .pc-avg { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 3 2; pointer-events: none; }
