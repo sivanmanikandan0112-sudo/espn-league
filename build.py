@@ -17,7 +17,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections import defaultdict
+from collections import Counter, defaultdict
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -881,6 +881,16 @@ def add_free_agents(data, pool, season, latest, per_pos=25):
         return
     pool = [e for e in pool if e.get("player")]  # ESPN occasionally returns an entry with no player
     weeks = list(range(latest, pw[1] + 1))
+    # diagnostics (counts only): which step the free-agent list loses players at
+    free = [e for e in pool if not e.get("onTeamId")]
+    skill_free = [e for e in free if POS.get(e["player"].get("defaultPositionId")) in POWER_POSITIONS]
+    with_proj = [e for e in skill_free if (stat_line(e["player"], season, 1).get("appliedTotal") or 0) > 0]
+    print("  free agents: pool %d, unrostered %d, unrostered QB/RB/WR/TE %d, with a projection %d; weeks %s; statuses %s"
+          % (len(pool), len(free), len(skill_free), len(with_proj), weeks,
+             dict(Counter(e.get("status") for e in pool).most_common(4))), flush=True)
+    if skill_free:
+        st = skill_free[0]["player"].get("stats", [])
+        print("  free agents: first one's stat kinds %s" % sorted({(x.get("statSourceId"), x.get("seasonId"), x.get("scoringPeriodId"), x.get("statSplitTypeId")) for x in st})[:12], flush=True)
     data["league"]["waiverWeeks"] = [latest, pw[1]]
     byes = bye_weeks(season)
     by_pos = defaultdict(list)
@@ -940,6 +950,9 @@ def add_free_agents(data, pool, season, latest, per_pos=25):
                         "wk": wk, "opp": {w: o for w, o in opp.get(p.get("proTeamId"), {}).items() if int(w) in weeks}})
     for pos in ("K", "D/ST"):
         data["freeAgents"] += sorted(kd[pos], key=lambda x: -sum(x["wk"].get(str(w), 0) for w in weeks[:3]))[:15]
+    print("  free agents: kept %d QB/RB/WR/TE, %d K, %d D/ST; rostered K/DST found in the pool %d"
+          % (sum(len(v) for v in by_pos.values()), len(kd["K"]), len(kd["D/ST"]),
+             sum(1 for t in data["teams"] for r in t["roster"] if r["pos"] in ("K", "D/ST") and r["id"] in by_id)), flush=True)
     for t in data["teams"]:
         for r in t["roster"]:
             if r["pos"] in ("K", "D/ST") and r["id"] in by_id:
