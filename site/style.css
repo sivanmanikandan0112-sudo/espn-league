@@ -550,11 +550,12 @@ a.bm-foot:hover { color: var(--accent-text); }
 .swap-grid .sg-row .logo { width: 24px; height: 24px; font-size: 11px; flex: none; }
 .swap-grid .sg-row span { overflow: hidden; text-overflow: ellipsis; }
 .swap-grid td.self { outline: 2px solid var(--ink); outline-offset: -2px; font-weight: 800; }
-.sg-pick { display: none; }
+.sg-pick, .sg-desc-pick { display: none; }
 .pick .logo { width: 28px; height: 28px; font-size: 11px; }
 @media (max-width: 640px) {
-  .swap-wrap { display: none; }  /* only the swap grid gives way to its picker; seed odds and pick'em grids stay */
+  .swap-wrap, .sg-desc-grid { display: none; }  /* only the swap grid gives way to its picker; seed odds and pick'em grids stay */
   .sg-pick { display: block; }
+  .sg-desc-pick { display: inline; }
 }
 .sg-pick .pick { grid-template-columns: 52px 30px minmax(0, 1fr); }
 .sg-pick .pick-name b { display: block; }
