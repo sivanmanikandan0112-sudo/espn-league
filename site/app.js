@@ -3741,9 +3741,9 @@
       const date = tr.date ? new Date(tr.date).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) : "";
       const when = [date, tr.week ? "Week " + tr.week : ""].filter(Boolean).join(" · ");
       return `<article class="trade"><div class="trade-head"><span>${when}</span><span class="trade-head-r">${tr.sides.reduce((n, s) => n + s.gets.length, 0)} players<button type="button" class="share-btn sm" data-share="trade" data-trade="${esc(tr.id)}" aria-label="Share this trade">${SHARE_ICON}</button></span></div>
-        <div class="trade-body">${sides.join(swap)}</div><div class="verdict">${verdict}</div>${tvRow(tr)}${talkRow("trades", "t:" + String(tr.id).replace(/[^\w.-]/g, "").slice(0, 40))}</article>`;
+        <div class="trade-body">${sides.join(swap)}</div><div class="verdict">${verdict}</div>${tvoteRow(tr)}${talkRow("trades", "t:" + String(tr.id).replace(/[^\w.-]/g, "").slice(0, 40))}</article>`;
     }).join("");
-    tvLoad(state.season);
+    tvoteLoad(state.season);
     main.innerHTML = `<div class="section-head"><div><h1>Trade history <span class="pill">${D.trades.length} trades</span></h1>
         ${expl(`Every ${L.season} deal, graded by points scored in the new team's lineup.`, `Every deal that went through in ${L.season}, newest first, graded by points the received players scored in the new team's starting lineup for as long as they stayed. Bench points don't count: a trade only pays off if you play them.`)}</div></div>
       ${subnav("trades", TRADE_TABS, "")}
@@ -3753,7 +3753,8 @@
   // "Who won this trade?" under each trade. Anyone can see the votes; voting needs a claimed team (My team), and
   // managers can't vote on their own trades. One vote per trade, changeable; tapping your pick again takes it back.
   const TV2 = { seasons: {}, ask: null, msg: {}, busy: false };
-  async function tvLoad(yr, force) {
+  // (named tvote*, not tv*: the tv* names belong to League trivia, and a second tvLoad here silently replaced trivia's)
+  async function tvoteLoad(yr, force) {
     const have = TV2.seasons[yr];
     if (!LIVE_API_BASE() || (!force && have && Date.now() - have.at < 60000)) return;
     TV2.seasons[yr] = { at: Date.now(), items: have ? have.items : {} };
@@ -3762,7 +3763,7 @@
     TV2.seasons[yr].items = r.items || {};
     if (state.tab === "trades" && !state.sub && state.season === yr) renderKeepScroll(renderTrades);
   }
-  function tvRow(tr) {
+  function tvoteRow(tr) {
     if (!LIVE_API_BASE() || !tr.id || tr.sides.length < 2 || tr.sides.length > 4) return "";
     const it = ((TV2.seasons[state.season] || {}).items || {})[tr.id] || { v: {} };
     const votes = Object.entries(it.v || {}), total = votes.length;
@@ -3787,7 +3788,7 @@
     return `<div class="tvote" data-tvote="${esc(tr.id)}"><div class="tvote-q"><b>Who won this trade?</b> <span class="team-mgr">${total ? `${total} vote${total === 1 ? "" : "s"} · ` : ""}${note}</span></div>
       <div class="tvote-opts">${opts}</div>${ask}${msg}</div>`;
   }
-  async function tvCast(tradeId, team) {
+  async function tvoteCast(tradeId, team) {
     const tr = D.trades.find(x => String(x.id) === tradeId);
     if (!tr || TV2.busy) return;
     const yr = state.season, S = TV2.seasons[yr] = TV2.seasons[yr] || { at: 0, items: {} };
@@ -3812,10 +3813,10 @@
       const pin = (main.querySelector("[data-tvote-pin]") || {}).value || "";
       if (!/^\d{4}$/.test(pin.trim())) { TV2.msg[go.dataset.tvoteGo] = "Enter your 4-digit PIN."; return renderKeepScroll(renderTrades); }
       PK.pin = pin.trim(); PK.member = ME.member;
-      return tvCast(go.dataset.tvoteGo, TV2.pending);
+      return tvoteCast(go.dataset.tvoteGo, TV2.pending);
     }
     const b = e.target.closest("[data-tvote-team]");
-    if (b && !b.disabled) tvCast(b.dataset.tvoteTrade, Number(b.dataset.tvoteTeam));
+    if (b && !b.disabled) tvoteCast(b.dataset.tvoteTrade, Number(b.dataset.tvoteTeam));
   });
   main.addEventListener("keydown", e => {
     if (e.key === "Enter" && e.target.matches && e.target.matches("[data-tvote-pin]")) { e.preventDefault(); const g = main.querySelector("[data-tvote-go]"); if (g) g.click(); }
