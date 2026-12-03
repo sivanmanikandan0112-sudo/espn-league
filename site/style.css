@@ -1072,6 +1072,7 @@ button.tv-opt:hover { border-color: var(--ink-2); }
 .tv-why { margin: 10px 0 0; }
 .tv-score { margin-top: 14px; font-size: 18px; }
 .pk-save .cta[disabled] { opacity: .5; cursor: default; }
+.pk-save .cta.saved, .pk-save .cta.saved[disabled] { opacity: 1; background: var(--accent-fill); color: var(--accent-ink); }
 @media (max-width: 640px) { .tv-opts { grid-template-columns: 1fr; } }
 
 /* ---------------------------------------------------------------- what's new */

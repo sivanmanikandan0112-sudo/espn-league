@@ -2690,14 +2690,31 @@
     pickemView();
   }
 
+  // screen readers hear short confirmations ("Picks saved") from one region that stays on the page
+  function announce(text) {
+    let el = document.getElementById("sr-announce");
+    if (!el) { el = document.createElement("div"); el.id = "sr-announce"; el.className = "visually-hidden"; el.setAttribute("role", "status"); document.body.appendChild(el); }
+    el.textContent = "";
+    setTimeout(() => { el.textContent = text; }, 50);
+  }
   async function pkSave() {
-    const r = await pkApi("/pickem/submit", { member: PK.member, pin: PK.pin, picks: PK.sel });
-    if (r.error) { PK.msg = r.error; PK.err = true; return pickemView(); }
+    if (PK.saving) return; // a second tap while the first save is still going
+    PK.saving = true;
+    const btn = main.querySelector('[data-pk="save"]');
+    if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+    let r;
+    try { r = await pkApi("/pickem/submit", { member: PK.member, pin: PK.pin, picks: PK.sel }); }
+    catch (_) { r = { error: "Couldn't reach the server. Your picks weren't saved; try again." }; }
+    PK.saving = false;
+    if (r.error) { PK.msg = r.error; PK.err = true; announce(r.error); return pickemView(); }
     PK.msg = `Saved ${r.count} of ${r.of} picks. You can change them until the lock.`;
     PK.err = false;
-    PK.data = await pkApi("/pickem");
-    PK.at = Date.now();
-    pickemView();
+    // show it on the button itself, where the tap was, for a moment
+    if (btn && btn.isConnected) { btn.textContent = "Saved ✓"; btn.classList.add("saved"); }
+    announce(`Picks saved: ${r.count} of ${r.of}.`);
+    const fresh = await pkApi("/pickem").catch(() => null);
+    if (fresh && !fresh.error) { PK.data = fresh; PK.at = Date.now(); }
+    setTimeout(() => { if (state.tab === "games" && main.querySelector('[data-pk="save"]')) pickemView(); }, 1500);
   }
 
   main.addEventListener("click", e => {
