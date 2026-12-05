@@ -70,13 +70,22 @@ def fetch(season, path="", params=None, headers=None):
     if params:
         url += "?" + "&".join("%s=%s" % kv for kv in params)
     req = urllib.request.Request(url, headers={"Cookie": _cookie(), "User-Agent": "espn-league-site", **(headers or {})})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.load(r)
-    except urllib.error.HTTPError as e:
-        if e.code == 401:
-            sys.exit("ESPN said 401: the cookies in .env have probably expired. Copy fresh ones.")
-        raise
+    # A build makes hundreds of calls; one dropped connection or ESPN hiccup shouldn't sink the whole refresh.
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                sys.exit("ESPN said 401: the cookies in .env have probably expired. Copy fresh ones.")
+            if attempt == 2 or not (e.code == 429 or e.code >= 500):
+                raise
+            print("  ESPN said %d, trying again" % e.code)
+        except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+            if attempt == 2:
+                raise
+            print("  ESPN connection problem (%s), trying again" % getattr(e, "reason", e))
+        time.sleep(3 * (attempt + 1))
 
 
 _PRO_SCHEDULE = {}
