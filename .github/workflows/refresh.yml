@@ -116,3 +116,12 @@ jobs:
       - id: deploy_retry
         if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
+
+      # GitHub can report a publish as done while still serving the old copy (Dec 5: an hour stuck on 18:30 data).
+      # Read the live status file until it shows this build; if it hasn't after 5 minutes, fail the run so the
+      # worker's watchdog alerts the admins once two runs in a row fail. Runs can't overlap (concurrency above), so
+      # nothing newer can be live yet.
+      - name: Confirm the new version is live
+        env:
+          PAGE_URL: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
+        run: python3 confirm_live.py

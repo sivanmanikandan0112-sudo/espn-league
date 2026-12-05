@@ -1677,6 +1677,7 @@ const BUILD_HINT = {
   "Pull league data from ESPN": "Usually the ESPN login cookies (ESPN_S2 / ESPN_SWID) have expired; update them in the GitHub repo's secrets.",
   "Check the data and code (every build)": "The pre-publish check blocked it; the run's log says what broke.",
   "Check the site in a browser (new code only)": "The browser check blocked new code; the run's log lists the pages. If the check itself is wrong, run the workflow by hand with \"Skip the browser check\" ticked.",
+  "Confirm the new version is live": "GitHub accepted the new version but its servers still show an older one. Usually GitHub Pages catching up, and it clears on its own; if it lasts, check githubstatus.com.",
 };
 
 async function watchProblems(env, now, { games, espnError }) {
