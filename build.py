@@ -8,6 +8,7 @@ The cookies stay on this machine / in GitHub secrets: the site only ever sees th
 """
 import argparse
 import datetime as dt
+import hashlib
 import html
 import json
 import re
@@ -70,14 +71,22 @@ def fetch(season, path="", params=None, headers=None):
     if params:
         url += "?" + "&".join("%s=%s" % kv for kv in params)
     req = urllib.request.Request(url, headers={"Cookie": _cookie(), "User-Agent": "espn-league-site", **(headers or {})})
-    # A build makes hundreds of calls; one dropped connection or ESPN hiccup shouldn't sink the whole refresh.
+    try:
+        return _get_json(req)
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            sys.exit("ESPN said 401: the cookies in .env have probably expired. Copy fresh ones.")
+        raise
+
+
+def _get_json(req):
+    """GET and parse JSON. A build makes hundreds of calls; one dropped connection or ESPN hiccup (5xx / 429) is
+    retried twice rather than sinking the whole refresh. Other HTTP errors raise at once."""
     for attempt in range(3):
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
-            if e.code == 401:
-                sys.exit("ESPN said 401: the cookies in .env have probably expired. Copy fresh ones.")
             if attempt == 2 or not (e.code == 429 or e.code >= 500):
                 raise
             print("  ESPN said %d, trying again" % e.code)
@@ -554,6 +563,185 @@ def off_lineup_weeks(season, ids, player_stats, on_lineup, last_week):
                 player_stats["%d|%d" % (w, p["id"])] = dict(_stat_blob(s), f=1)
                 added += 1
     print("  season cards: %d off-lineup weeks for %d rostered players" % (added, len(ids)), flush=True)
+
+
+CAREER_DIR = os.path.join(DATA_DIR, "career")
+CAREER_CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache", "career")
+
+
+def weekly_lines(season, ids, last_week):
+    """Every weekly stat line ESPN has for these players in a season: {"week|pid": {"r", "a", "t": NFL team}}."""
+    got, ids = {}, sorted(ids)
+    for i in range(0, len(ids), 50):
+        filt = json.dumps({"players": {"filterIds": {"value": ids[i:i + 50]},
+                                       "filterStatsForTopScoringPeriodIds": {"value": 17, "additionalValue": ["00%d" % season, "10%d" % season]}}})
+        for e in fetch(season, params=[("view", "kona_playercard")], headers={"X-Fantasy-Filter": filt}).get("players", []):
+            p = e.get("player") or {}
+            for s in p.get("stats", []):
+                w = s.get("scoringPeriodId") or 0
+                if s.get("statSourceId") != 0 or s.get("seasonId") != season or s.get("statSplitTypeId") != 1 or not 1 <= w <= last_week:
+                    continue
+                got["%d|%d" % (w, p["id"])] = dict(_stat_blob(s), t=PRO.get(s.get("proTeamId"), ""))
+    return got
+
+
+PRE_LEAGUE_FROM = 2018  # ESPN's weekly player stats start here (2017 and earlier: 404)
+
+
+def rescore(stats_raw, scoring, dst):
+    """A stat line in this league's points: {stat id: points}. scoring = settings["scoring"] ({stat, pts, dst})."""
+    out = {}
+    for it in scoring:
+        v = stats_raw.get(str(it["stat"]))
+        pts = it["dst"] if dst and it["dst"] is not None else it["pts"]
+        if v and pts:
+            out[str(it["stat"])] = v * pts
+    return out
+
+
+def public_weekly_lines(season, ids, scoring, last_week=17):
+    """Weekly lines from ESPN's public player endpoint (no league login), for seasons before the league existed,
+    scored with the league's rules: {"week|pid": {"r", "a", "t": NFL team}}. Re-scoring ESPN's raw stats this way
+    matched 150 of 150 sampled league box scores exactly."""
+    got, ids = {}, sorted(ids)
+    url = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/%d/segments/0/leaguedefaults/3?view=kona_playercard" % season
+    for i in range(0, len(ids), 50):
+        filt = json.dumps({"players": {"filterIds": {"value": ids[i:i + 50]},
+                                       "filterStatsForTopScoringPeriodIds": {"value": 17, "additionalValue": ["00%d" % season, "10%d" % season]}}})
+        req = urllib.request.Request(url, headers={"User-Agent": "espn-league-site", "X-Fantasy-Filter": filt})
+        for e in _get_json(req).get("players", []):
+            p = e.get("player") or {}
+            dst = p.get("defaultPositionId") == 16
+            for s in p.get("stats", []):
+                w = s.get("scoringPeriodId") or 0
+                if s.get("statSourceId") != 0 or s.get("seasonId") != season or s.get("statSplitTypeId") != 1 or not 1 <= w <= last_week:
+                    continue
+                s = dict(s, appliedStats=rescore(s.get("stats") or {}, scoring, dst))
+                if s["appliedStats"] or s.get("stats"):
+                    got["%d|%d" % (w, p["id"])] = dict(_stat_blob(s), t=PRO.get(s.get("proTeamId"), ""))
+    return got
+
+
+def pre_league_lines(first_season, ever, scoring):
+    """Seasons before the league (PRE_LEAGUE_FROM to the year before its first): every league player's weekly lines
+    and that season's NFL schedule. Finished seasons never change, so each player-season is fetched once and kept in
+    .cache/career; a change to the league's scoring rules refetches them all."""
+    key = hashlib.sha1(json.dumps(scoring, sort_keys=True).encode()).hexdigest()[:10]
+    out, fetched = {}, 0
+    for yr in range(PRE_LEAGUE_FROM, first_season):
+        path = os.path.join(CAREER_CACHE, "pre-%d.json" % yr)
+        try:
+            cache = json.load(open(path))
+        except (OSError, ValueError):
+            cache = {}
+        if cache.get("scoring") != key:
+            cache = {}
+        have, lines, opp = set(cache.get("ids") or []), cache.get("lines") or {}, cache.get("opp")
+        need = sorted(ever - have)
+        try:
+            if need:
+                lines.update(public_weekly_lines(yr, need, scoring))
+                have.update(need)
+                fetched += len(need)
+            if not opp:
+                opp = opponent_games(yr)
+            if need or not cache.get("opp"):
+                with open(path, "w") as f:
+                    json.dump({"scoring": key, "ids": sorted(have), "lines": lines, "opp": opp}, f, separators=(",", ":"))
+        except Exception as e:  # noqa: BLE001 - optional
+            print("  career cards: %d (before the league) skipped (%s)" % (yr, e), flush=True)
+        out[yr] = {"lines": lines, "opp": opp or {}}
+    return out, fetched
+
+
+def season_pool(season, limit=400):
+    """A season's top fantasy scorers at QB/RB/WR/TE/K/D/ST, from ESPN's public player list (default scoring):
+    {player id: [name, position]}. The top 400 reaches down to ~30 points, so anyone fantasy-relevant is in it."""
+    filt = json.dumps({"players": {"filterSlotIds": {"value": [0, 2, 4, 6, 17, 16]}, "filterStatsForSourceIds": {"value": [0]},
+                                   "filterStatsForSplitTypeIds": {"value": [0]}, "limit": limit,
+                                   "sortAppliedStatTotal": {"sortAsc": False, "sortPriority": 1, "value": "00%d" % season}}})
+    url = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/%d/segments/0/leaguedefaults/3?view=kona_player_info" % season
+    req = urllib.request.Request(url, headers={"User-Agent": "espn-league-site", "X-Fantasy-Filter": filt})
+    out = {}
+    for e in _get_json(req).get("players", []):
+        p = e.get("player") or {}
+        if p.get("defaultPositionId") in POS and p.get("id"):
+            out[p["id"]] = [p.get("fullName", ""), POS[p["defaultPositionId"]]]
+    return out
+
+
+def career_pool(seasons, current):
+    """Every player the career card covers beyond league players: each season's top scorers since 2018, so a player
+    who never made a league roster (or retired before the league began) can still be looked up. Finished seasons are
+    cached for good; the current one is refreshed daily."""
+    pool = {}
+    for yr in seasons:
+        path = os.path.join(CAREER_CACHE, "pool-%d.json" % yr)
+        try:
+            cache = json.load(open(path))
+        except (OSError, ValueError):
+            cache = {}
+        if not cache.get("players") or (yr == current and time.time() - cache.get("at", 0) > 24 * 3600):
+            try:
+                cache = {"at": time.time(), "players": season_pool(yr)}
+                with open(path, "w") as f:
+                    json.dump(cache, f, separators=(",", ":"))
+            except Exception as e:  # noqa: BLE001 - optional: fall back to the last copy
+                print("  career cards: player list for %d skipped (%s)" % (yr, e), flush=True)
+        for pid, np in (cache.get("players") or {}).items():
+            pool[int(pid)] = np
+    return pool
+
+
+def write_careers(built, stats_by_season):
+    """data/career/<player id>.json for every player who's ever been on a league lineup (the career card).
+
+    The weeks he wasn't on a league lineup need ESPN's per-player weekly lines, which are cached in .cache/career
+    (kept between builds by the workflow): a finished season is fetched once per player, the current season again
+    when a new week is final or the copy is 3 hours old. Optional: any failure leaves the cards without those weeks."""
+    os.makedirs(CAREER_CACHE, exist_ok=True)
+    league_ids = {p["id"] for d in built for w in d["weeks"] for g in w["games"] for s in g["sides"] for p in s.get("lineup") or []}
+    seasons = sorted(d["league"]["season"] for d in built)
+    pool = career_pool(range(PRE_LEAGUE_FROM, seasons[-1] + 1), seasons[-1])
+    ever = league_ids | set(pool)
+    free, fetched = {}, 0
+    for data in built:
+        lg, yr = data["league"], data["league"]["season"]
+        last = lg["finalWeek"] if lg["over"] else max([w["week"] for w in data["weeks"] if w.get("final")] + [lg["currentWeek"]])
+        path = os.path.join(CAREER_CACHE, "%d.json" % yr)
+        try:
+            cache = json.load(open(path))
+        except (OSError, ValueError):
+            cache = {}
+        stale = not lg["over"] and (cache.get("last") != last or time.time() - cache.get("at", 0) > 3 * 3600)
+        have = set() if stale else set(cache.get("ids") or [])
+        lines = {} if stale else cache.get("lines") or {}
+        need = sorted(ever - have)
+        if need:
+            try:
+                lines.update(weekly_lines(yr, need, last))
+                have.update(need)
+                fetched += len(need)
+                with open(path, "w") as f:
+                    json.dump({"last": last, "at": time.time(), "ids": sorted(have), "lines": lines}, f, separators=(",", ":"))
+            except Exception as e:  # noqa: BLE001 - optional
+                print("  career cards: %d weekly lines skipped (%s)" % (yr, e), flush=True)
+        free[yr] = lines
+    now = max(built, key=lambda d: d["league"]["season"])
+    pre, n = pre_league_lines(min(d["league"]["season"] for d in built), ever, now["settings"]["scoring"])
+    fetched += n
+    careers = stats.player_careers(built, stats_by_season, free, pre, pool)
+    if os.path.isdir(CAREER_DIR):
+        for f in os.listdir(CAREER_DIR):
+            os.remove(os.path.join(CAREER_DIR, f))
+    os.makedirs(CAREER_DIR, exist_ok=True)
+    for pid, c in careers.items():
+        with open(os.path.join(CAREER_DIR, "%s.json" % pid), "w") as f:
+            json.dump(c, f, separators=(",", ":"))
+    # the search list: everyone with a card (1 = has been on a league lineup), latest season first for duplicate names
+    with open(os.path.join(CAREER_DIR, "index.json"), "w") as f:
+        json.dump({pid: [c["n"], c["p"], 1 if int(pid) in league_ids else 0, c["s"][0]["y"], c["s"][-1]["y"]] for pid, c in careers.items()}, f, separators=(",", ":"))
+    print("  career cards: %d players (fetched weekly lines for %d player-seasons)" % (len(careers), fetched), flush=True)
 
 
 def _iso(ms):
@@ -1703,10 +1891,10 @@ def main():
     seasons = sorted(set(status.get("previousSeasons", [])) | {args.season}, reverse=True)
     names = member_directory(seasons)
 
-    built = []
+    built, stats_by_season = [], {}
     for season in seasons:
         data = build_season(season, season == args.season, names)
-        stats_blob = data.pop("_stats", {})
+        stats_blob = stats_by_season[season] = data.pop("_stats", {})
         graph = data.pop("_graph", None)
         practice = data.pop("_practice", None)
         mv = data.pop("_moves", None)
@@ -1733,6 +1921,10 @@ def main():
     write_js(os.path.join(DATA_DIR, "records.js"), "LEAGUE_RECORDS", "all", personal_records(built))
     # every player's stints on league teams, all seasons (loaded when a player is opened)
     write_js(os.path.join(DATA_DIR, "players.js"), "LEAGUE_PLAYERS", "all", stats.player_passport(built))
+    try:  # each player's whole league career, week by week (the career card); optional
+        write_careers(built, stats_by_season)
+    except Exception as e:  # noqa: BLE001
+        print("  career cards skipped (%s)" % e, flush=True)
     with open(os.path.join(DATA_DIR, "index.js"), "w") as f:
         f.write("window.LEAGUE_INDEX=")
         json.dump(index, f, separators=(",", ":"))

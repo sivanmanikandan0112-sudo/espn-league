@@ -849,6 +849,108 @@ def player_passport(seasons_data):
     return {"teams": teams, "players": {str(k): v for k, v in players.items()}}
 
 
+def player_careers(seasons_data, stats_by_season, free_by_season, pre=None, pool=None):
+    """One file's worth per player who has ever been on a league lineup: every week of every league season, with his
+    points, where he was (started / benched for a league team, or not on one), his NFL team and stat line. The career
+    card loads one player's file when it's opened.
+
+    stats_by_season: {season: {"week|pid": {"r": raw, "a": applied, "f": 1?}}} (the season stats files).
+    free_by_season: {season: {"week|pid": {"r", "a", "t": NFL team}}} for weeks he wasn't on a league lineup.
+    pre: {season: {"lines": {"week|pid": ...}, "opp": NFL schedule}} for seasons before the league existed; those
+    seasons come first and are marked "pre" (every week code F, scored with the league's current rules).
+    Week rows: [week, pts or None, code, league team, opponent league team, NFL team, raw, applied, league game id,
+    NFL game ["vs NYG" / "@ DAL", kickoff ms] or None for a bye], code S started, B bench (incl. IR), F not on a
+    lineup but played, "-" no stat line (bye, injured, not on an NFL roster)."""
+    ever = {}
+    for data in seasons_data:
+        for w in data["weeks"]:
+            for g in w["games"]:
+                for s in g["sides"]:
+                    for p in s.get("lineup") or []:
+                        ever[p["id"]] = (p["name"], p["pos"])
+    for pid, (n, pos) in (pool or {}).items():  # players who never made a league lineup (pool: {id: [name, pos]})
+        ever.setdefault(pid, (n, pos))
+    out = {pid: {"id": pid, "n": n, "p": pos, "s": []} for pid, (n, pos) in ever.items()}
+    for data in sorted(seasons_data, key=lambda d: d["league"]["season"]):
+        yr, lg = data["league"]["season"], data["league"]
+        last = lg["finalWeek"] if lg["over"] else max([w["week"] for w in data["weeks"] if w.get("final")] + [lg["currentWeek"]])
+        st, free = stats_by_season.get(yr) or {}, free_by_season.get(yr) or {}
+        on = {}  # (week, pid) -> (team, opponent team, slot, pts, nfl, game id)
+        for w in data["weeks"]:
+            for g in w["games"]:
+                sides = g["sides"]
+                for i, s in enumerate(sides):
+                    opp = sides[1 - i]["team"] if len(sides) == 2 else 0
+                    for p in s.get("lineup") or []:
+                        on[(w["week"], p["id"])] = (s["team"], opp, p["slot"], p["pts"], p.get("team"), g.get("id"))
+        teams = {t["id"]: [t["name"], t["owners"]] for t in data["teams"]}
+        picks = {p["id"]: p for p in (data.get("draft") or {}).get("picks", [])}
+        po = lg.get("regularSeasonWeeks")
+        for pid, c in out.items():
+            rows, used, nfl, seen = [], set(), None, None  # seen: the last team from ESPN's weekly lines
+            for wk in range(1, last + 1):
+                key = "%d|%d" % (wk, pid)
+                if (wk, pid) in on:
+                    # a past season's box scores carry the player's NFL team as of now; ESPN's weekly line has that week's
+                    team, opp, slot, pts, nfl, gid = on[(wk, pid)]
+                    nfl = (free.get(key) or {}).get("t") or (nfl if not seen else seen)
+                    seen = (free.get(key) or {}).get("t") or seen
+                    s = st.get(key) or {}
+                    rows.append([wk, round(pts, 2), "B" if slot in ("BE", "IR") else "S", team, opp, nfl, s.get("r") or {}, s.get("a") or {}, gid])
+                    used.update((team, opp))
+                    continue
+                s = st.get(key) if (st.get(key) or {}).get("f") else None
+                s = s or free.get(key)
+                if s and (s.get("r") or s.get("a")):
+                    nfl = seen = s.get("t") or nfl
+                    rows.append([wk, round(sum(s.get("a", {}).values()), 2), "F", 0, 0, nfl, s.get("r") or {}, s.get("a") or {}, 0])
+                else:
+                    rows.append([wk, None, "-", 0, 0, (free.get(key) or {}).get("t") or seen or nfl, {}, {}, 0])
+            if not any(r[2] != "-" for r in rows):
+                continue  # not in the league and no NFL stats that season
+            # fill NFL team backwards for weeks before the first known one (byes early in the season)
+            first = next((r[5] for r in rows if r[5]), None)
+            for r in rows:
+                if r[5]:
+                    break
+                r[5] = first
+            nfl_opp = data.get("nflOpp") or {}
+            for r in rows:
+                g = (nfl_opp.get(r[5]) or {}).get(str(r[0]))
+                r.append((g if isinstance(g, list) else [g, 0]) if g else None)
+            d = picks.get(pid)
+            c["s"].append({"y": yr, "last": last, "po": po, "over": bool(lg["over"]),
+                           "teams": {str(t): teams[t] for t in sorted(used) if t in teams},
+                           "draft": [d["round"], d["roundPick"], d["pick"], d["team"], d.get("draftPosRank"), d.get("finishPosRank"), d.get("keeper", False)] if d else None,
+                           "w": rows})
+            for t in (d["team"],) if d else ():
+                if t in teams:
+                    c["s"][-1]["teams"][str(t)] = teams[t]
+    for yr in sorted(pre or {}, reverse=True):
+        lines, nfl_opp = pre[yr]["lines"], pre[yr]["opp"] or {}
+        for pid, c in out.items():
+            if not any(("%d|%d" % (wk, pid)) in lines for wk in range(1, 18)):
+                continue  # not in the NFL that season
+            rows, seen = [], None
+            for wk in range(1, 18):
+                l = lines.get("%d|%d" % (wk, pid))
+                if l and (l.get("r") or l.get("a")):
+                    seen = l.get("t") or seen
+                    rows.append([wk, round(sum(l.get("a", {}).values()), 2), "F", 0, 0, seen, l.get("r") or {}, l.get("a") or {}, 0])
+                else:
+                    rows.append([wk, None, "-", 0, 0, (l or {}).get("t") or seen, {}, {}, 0])
+            first = next((r[5] for r in rows if r[5]), None)
+            for r in rows:
+                if r[5]:
+                    break
+                r[5] = first
+            for r in rows:
+                g = (nfl_opp.get(r[5]) or {}).get(str(r[0]))
+                r.append((g if isinstance(g, list) else [g, 0]) if g else None)
+            c["s"].insert(0, {"y": yr, "pre": 1, "last": 17, "po": None, "over": True, "teams": {}, "draft": None, "w": rows})
+    return {str(k): v for k, v in out.items() if v["s"]}
+
+
 # ---------------------------------------------------------------- badges
 
 SLOT_IDS = {"QB": 0, "RB": 2, "WR": 4, "TE": 6, "FLEX": 23, "D/ST": 16, "K": 17, "RB/WR": 3, "WR/TE": 5, "OP": 7}

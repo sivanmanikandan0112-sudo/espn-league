@@ -4828,7 +4828,7 @@
     players() {
       const pid = state.params.get("player") || "";
       setTimeout(() => fillPlayerHistory(main.querySelector(".ph-box"), pid), 0);
-      return section("Player history", { short: "Every league team a player has been on, all seasons.", full: "Pick any player who has been on a league roster: every team that had him in any season, how he got there (drafted with the pick, traded for, picked up), when he left (dropped, traded away) and the points he scored in that team's starting lineup (bench points shown separately). Covers every season." },
+      return section("Player history", { short: "Any player's career card, and every league team he's been on.", full: "Search any fantasy-relevant player since 2018, whether or not he's been on a league team. His career card has every NFL week since 2018 in this league's scoring: weeks he started or sat on a league bench, weeks he was a free agent or on waivers, and seasons before the league began. For league players you also see every team that had him, how he got there (drafted with the pick, traded for, picked up), when he left (dropped, traded away) and the points he scored in that team's starting lineup." },
         `<label class="field ph-pick">Player <input id="ph-search" list="ph-list" type="search" placeholder="Type a name" autocomplete="off"></label><datalist id="ph-list"></datalist><div class="ph-box">${skel("Loading player history…")}</div>`);
     },
     badges(H) {
@@ -5918,6 +5918,9 @@
   // Every feature added to the site, grouped by the day it went live (newest first). Add new features at the top.
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
+    ["2026-12-08", [
+      ["Career cards", "History → Player history, and Career card › on any player card", "Every week of a player's career since 2018, one season at a time: whether he started, sat on a league bench, was a free agent or on waivers, or played before the league began, with his NFL opponent, stat line and points in this league's scoring. Step through every week with the arrows or a swipe. Also: his best league week, playoff points, the one that got away, and what he scored for (and against) each manager. Search now finds any fantasy-relevant player since 2018, not just league players.", "#/history/players"],
+    ]],
     ["2026-12-01", [
       ["See anyone's picks", "Games → any season leaderboard", "Tap a name on a season leaderboard to see what they chose each week and how it scored: pick'em picks, Pick 4 lineups with salaries, Rank 'em orders, trivia answers and graph guesses. Nothing shows until that week has locked, so nobody can copy a week still being played.", "#/games"],
       ["Back to History from a box score", "History → any box score link", "Open a box score from the record book, rivalries or anywhere in History and a \"← Back to …\" link at the top takes you back to the same page and spot.", "#/history/records"],
@@ -6744,32 +6747,57 @@
       <ol class="pp-list">${rows}</ol>`;
   }
 
-  // Insights → Player history: search + one player's stints, or the most-traveled players to start with
+  // everyone with a career card, league players or not: {id: [name, pos, been on a league lineup 0/1, first, last season]}
+  let careerIndex = null;
+  function loadCareerIndex() {
+    if (careerIndex) return Promise.resolve(careerIndex);
+    return fetch(`data/career/index.json?b=${encodeURIComponent(IDX.updated || IDX.build || "")}`).then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).then(x => (careerIndex = x));
+  }
+
+  // Insights → Player history: search + one player's stints, or the most-traveled players to start with. The search
+  // covers every player with a career card (anyone fantasy-relevant since 2018), not just league players.
   async function fillPlayerHistory(box, pid) {
     if (!box) return;
-    let P = null;
-    try { P = await loadPlayers(); } catch (_) { box.innerHTML = `<div class="empty">Couldn't load player history. Try again in a minute.</div>`; return; }
-    const ids = Object.keys(P.players);
-    const label = id => { const x = P.players[id]; return `${x.n} · ${x.p}`; };
+    let P = null, CI = null;
+    try { [P, CI] = await Promise.all([loadPlayers(), loadCareerIndex().catch(() => null)]); } catch (_) { box.innerHTML = `<div class="empty">Couldn't load player history. Try again in a minute.</div>`; return; }
+    const who = {};  // id -> [name, pos, in the league, first, last]
+    for (const [id, x] of Object.entries(P.players)) who[id] = [x.n, x.p, 1];
+    for (const [id, x] of Object.entries(CI || {})) who[id] = x;
+    const ids = Object.keys(who);
+    const dup = {};
+    ids.forEach(id => { const k = who[id][0] + "|" + who[id][1]; dup[k] = (dup[k] || 0) + 1; });
+    const label = id => { const x = who[id]; return `${x[0]} · ${x[1]}${dup[x[0] + "|" + x[1]] > 1 && x[3] ? ` · ${x[3]}–${x[4]}` : ""}`; };
     const dl = document.getElementById("ph-list");
-    if (dl && !dl.children.length) dl.innerHTML = ids.slice().sort((a, b) => P.players[a].n.localeCompare(P.players[b].n)).map(id => `<option value="${esc(label(id))}"></option>`).join("");
+    if (dl && !dl.children.length) dl.innerHTML = ids.slice().sort((a, b) => who[a][0].localeCompare(who[b][0])).map(id => `<option value="${esc(label(id))}"></option>`).join("");
     const input = document.getElementById("ph-search");
     if (input) {
       input.dataset.map = "1";
       input.onchange = () => {
         const v = input.value.trim().toLowerCase();
-        const hit = ids.find(id => label(id).toLowerCase() === v) || ids.find(id => P.players[id].n.toLowerCase() === v)
-          || ids.find(id => P.players[id].n.toLowerCase().includes(v));
+        // exact label, then exact name (a league player first), then any name containing what was typed
+        const byLeague = (a, b) => (who[b][2] || 0) - (who[a][2] || 0);
+        const hit = ids.find(id => label(id).toLowerCase() === v) || ids.filter(id => who[id][0].toLowerCase() === v).sort(byLeague)[0]
+          || ids.filter(id => who[id][0].toLowerCase().includes(v)).sort(byLeague)[0];
         if (hit) location.hash = href("history", { player: hit }, "players");
       };
-      if (pid && P.players[pid]) input.value = label(pid);
+      if (pid && who[pid]) input.value = label(pid);
+    }
+    if (pid && who[pid] && !P.players[pid]) {  // never on a league team: his career card is the whole story
+      box.innerHTML = `<h3 class="pp-h">${esc(who[pid][0])} <span class="muted">${esc(who[pid][1])}</span></h3>
+        <p class="pp-sum">Never on a league team. His career card has every NFL week ${who[pid][3] ? `from ${who[pid][3]} to ${who[pid][4]}` : "since 2018"}, scored with this league's rules.</p>
+        <button type="button" class="cc-cta" data-career="${esc(pid)}"><span><b>Career card</b><span class="team-mgr">Every week of every season, week by week</span></span>${chev}</button>
+        <p style="margin-top:10px"><a class="wk-link" href="${href("history", {}, "players")}">‹ Most-traveled players</a></p>`;
+      if (state.params.get("card") && !document.querySelector(".cc-modal")) openCareer(pid, null, box.querySelector(".cc-cta"));
+      return;
     }
     if (pid && P.players[pid]) {
-      box.innerHTML = `<div class="ph-one"></div><p style="margin-top:10px"><a class="wk-link" href="${href("history", {}, "players")}">‹ Most-traveled players</a> · <a class="wk-link" href="${href("trades", { a: pid }, "compare")}">Compare this season ›</a></p>`;
+      box.innerHTML = `<button type="button" class="cc-cta" data-career="${esc(pid)}"><span><b>Career card</b><span class="team-mgr">Every week of every season, week by week</span></span>${chev}</button>
+        <div class="ph-one"></div><p style="margin-top:10px"><a class="wk-link" href="${href("history", {}, "players")}">‹ Most-traveled players</a> · <a class="wk-link" href="${href("trades", { a: pid }, "compare")}">Compare this season ›</a></p>`;
+      if (state.params.get("card") && !document.querySelector(".cc-modal")) openCareer(pid, null, box.querySelector(".cc-cta"));
       return renderPassport(box.querySelector(".ph-one"), pid, true);
     }
     const managers = x => new Set(x.s.flatMap(s => (P.teams[s[0] + "|" + s[1]] || ["", []])[1])).size;
-    const rows = ids.filter(id => !["K", "D/ST"].includes(P.players[id].p)).map(id => ({ id, x: P.players[id], m: managers(P.players[id]), n: P.players[id].s.length, pts: P.players[id].s.reduce((a, s) => a + s[4], 0) }))
+    const rows = Object.keys(P.players).filter(id => !["K", "D/ST"].includes(P.players[id].p)).map(id => ({ id, x: P.players[id], m: managers(P.players[id]), n: P.players[id].s.length, pts: P.players[id].s.reduce((a, s) => a + s[4], 0) }))
       .sort((a, b) => b.m - a.m || b.n - a.n || b.pts - a.pts).slice(0, 12);
     box.innerHTML = `<h3 class="pp-h" style="margin-top:6px">Most-traveled players</h3><p class="pp-sum">The players who've been through the most managers' hands (kickers and defenses aside, since they get streamed). Tap one for his full history.</p>
       <div class="picks">${rows.map(r => `<a class="pick ph-row" href="${href("history", { player: r.id }, "players")}"><span class="pick-no">${r.m}</span><span class="slot ${esc(r.x.p)}">${esc(r.x.p)}</span>
@@ -6953,13 +6981,13 @@
       ${gameLinks(p, week)}${(() => { const h = inGameNews(p.id, week); return h ? `<div class="stat-hurt ${h.s}"><b>${h.s === "hurt" ? "Left the game" : "Back in the game"}</b> · ${esc(h.h)} <span class="muted">${new Date(h.t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span></div>` : ""; })()}<div class="stat-body">${skel("Loading stats…", "list", 4)}</div>${usagePanel(p.id)}</div>
       <div id="pc-season" role="tabpanel" aria-labelledby="pc-t-season"${seasonFirst ? "" : " hidden"}>${skel("Loading the season…", "list", 4)}</div>
       <div class="stat-actions"><a class="cta stat-cmp" href="${href("trades", { a: p.id }, "compare")}">Compare with…</a>
-        <a class="linkbtn" href="${href("history", { player: p.id }, "players")}">League history ›</a></div>
+        <button type="button" class="linkbtn" data-career="${esc(p.id)}" data-career-season="${L.season}" data-career-week="${week}">Career card ›</button></div>
       <button type="button" class="linkbtn share-close">Close</button></div>`;
     document.body.appendChild(sheet);
     const close = () => { sheet.remove(); document.removeEventListener("keydown", onKey); };
     const onKey = e => { if (e.key === "Escape") close(); };
     document.addEventListener("keydown", onKey);
-    sheet.addEventListener("click", e => { if (e.target === sheet || e.target.closest(".share-close") || e.target.closest(".stat-actions a")) close(); });
+    sheet.addEventListener("click", e => { if (e.target === sheet || e.target.closest(".share-close") || e.target.closest(".stat-actions a, .stat-actions [data-career]")) close(); });
     let seasonDone = false;
     const showTab = async which => {
       sheet.querySelectorAll("[data-pc-tab]").forEach(b => { const on = b.dataset.pcTab === which; b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1; });
@@ -7005,6 +7033,252 @@
       <table class="stat-tbl"><thead><tr><th>Scoring</th><th class="n">Stat</th><th class="n">Pts</th></tr></thead><tbody>${rows || '<tr><td colspan="3" class="muted">No scoring plays</td></tr>'}</tbody>
       <tfoot><tr><td>Total</td><td></td><td class="n"><b>${total.toFixed(2)}</b></td></tr></tfoot></table>`;
   }
+
+  // ---------------------------------------------------------------- career card
+  // One player's whole league career: every week of every league season (data/career/<id>.json, built by
+  // write_careers), whether he started, sat on a bench or wasn't on a league team, his NFL team and opponent, and the
+  // stat line, so you can step through it week by week across seasons. Plus what he did for (and against) each manager.
+  const careerCache = {};
+  function loadCareer(pid) {
+    if (careerCache[pid]) return Promise.resolve(careerCache[pid]);
+    return fetch(`data/career/${encodeURIComponent(pid)}.json?b=${encodeURIComponent(IDX.updated || IDX.build || "")}`)
+      .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(c => (careerCache[pid] = c));
+  }
+  const ccTeam = (s, tid) => (s.teams || {})[tid] || null;
+  const ccTeamTxt = (s, tid) => { const t = ccTeam(s, tid); return t ? `<b>${esc(t[0])}</b> <span class="muted">(${esc(t[1].map(memberName).join(" & "))})</span>` : "a league team"; };
+  const ccKick = at => at ? new Date(at).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+  const CC_WORD = { S: "Started", B: "Bench", F: "Not on a league team", "-": "No game" };
+
+  function careerSummary(c) {
+    const all = c.s.flatMap(s => s.w.map(r => ({ s, r })));
+    const mine = all.filter(x => x.r[2] === "S" || x.r[2] === "B");
+    const started = all.filter(x => x.r[2] === "S");
+    const owners = new Set(mine.flatMap(x => (ccTeam(x.s, x.r[3]) || ["", []])[1]));
+    const best = started.slice().sort((a, b) => b.r[1] - a.r[1])[0];
+    // per manager: weeks he was theirs, points started / benched, and points he scored against them
+    const led = {};
+    const row = m => (led[m] = led[m] || { m, wk: 0, st: 0, be: 0, vs: 0, vsN: 0 });
+    for (const { s, r } of all) {
+      if (r[2] === "S" || r[2] === "B") for (const m of (ccTeam(s, r[3]) || ["", []])[1]) { const o = row(m); o.wk++; if (r[2] === "S") o.st += r[1]; else o.be += r[1]; }
+      if (r[2] === "S" && r[4]) for (const m of (ccTeam(s, r[4]) || ["", []])[1]) { const o = row(m); o.vs += r[1]; o.vsN++; }
+    }
+    // the one that got away: points he started for a later team the same season, after a team let him go
+    let away = null;
+    for (const s of c.s) {
+      s.w.forEach((r, i) => {
+        const nx = s.w[i + 1];
+        if (!(r[2] === "S" || r[2] === "B") || !nx || ((nx[2] === "S" || nx[2] === "B") && nx[3] === r[3])) return;
+        const later = s.w.slice(i + 1).filter(x => x[2] === "S" && x[3] && x[3] !== r[3]);
+        const pts = later.reduce((a, x) => a + x[1], 0);
+        if (later.length && (!away || pts > away.pts)) away = { s, from: r[3], wk: r[0], to: later[later.length - 1][3], pts, n: later.length };
+      });
+    }
+    const unclaimed = all.filter(x => !x.s.pre && x.r[2] === "F" && x.r[1] > 0);
+    const played = all.filter(x => ccPlayed(x.r)), pre = played.filter(x => x.s.pre);
+    const playoff = started.filter(x => x.s.po && x.r[0] > x.s.po);
+    return { all, mine, started, owners, best, led: Object.values(led).sort((a, b) => b.st - a.st || b.wk - a.wk), away, unclaimed, playoff, played, pre };
+  }
+
+  // has he played yet this week? (this season's last week can still have games to come)
+  const ccUpcoming = (s, r) => !s.over && r[0] === s.last && r[9] && r[9][1] > Date.now() && r[1] == null;
+  const ccPlayed = r => r[1] != null && (Object.keys(r[6]).length > 0 || Math.abs(r[1]) > 0.01);
+
+  // one season's weeks as bars (the season dropdown picks which); every season shares one scale so heights compare
+  function careerSeasonChart(c, s, offset, sel) {
+    const hi = Math.max(10, ...c.s.flatMap(x => x.w.map(r => r[1] || 0))), max = Math.ceil(hi / 10) * 10;
+    const slots = Math.max(17, s.w.length);
+    const W = 340, H = 150, top = 12, bot = 28, left = 30, right = 4, ih = H - top - bot, step = (W - left - right) / slots, bw = Math.min(16, step - 5);
+    const y = v => top + ih - (Math.max(0, v) / max) * ih;
+    const ticks = [0, max / 2, max].map(v => `<g class="pc-tick"><line x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/><text x="${left - 6}" y="${y(v) + 3.5}" text-anchor="end">${Math.round(v)}</text></g>`).join("");
+    const poX = s.po && s.po < s.w.length ? left + step * s.po : null;
+    const bars = s.w.map((r, j) => {
+      const idx = offset + j, cx = left + step * (r[0] - 1) + step / 2, x = cx - bw / 2, code = r[2];
+      const cls = code === "S" ? "start" : code === "B" ? "bench" : s.pre ? "pre" : code === "F" ? "fa" : "none";
+      const played = ccPlayed(r), soon = ccUpcoming(s, r);
+      const body = !played ? `<text class="pc-none" x="${cx}" y="${top + ih - 3}" text-anchor="middle">${soon ? "·" : r[9] ? "–" : "b"}</text>`
+        : (() => { const by = y(r[1]), h = Math.max(2, top + ih - by), rr = Math.min(4, bw / 2, h);
+          return `<path class="pc-bar ${cls}" d="M${x},${top + ih} V${by + rr} Q${x},${by} ${x + rr},${by} H${x + bw - rr} Q${x + bw},${by} ${x + bw},${by + rr} V${top + ih} Z"/>`; })();
+      const label = `Week ${r[0]}, ${s.y}: ${played ? r[1].toFixed(1) + " pts" : soon ? "hasn't played yet" : r[9] ? "didn't play" : "bye"}, ${code === "S" ? "started" : code === "B" ? "on a bench" : s.pre ? "before the league" : "free agent or on waivers"}`;
+      return `<g class="pc-wk cc-wk${idx === sel ? " sel" : ""}" tabindex="${idx === sel ? 0 : -1}" role="button" data-cc-i="${idx}" aria-label="${esc(label)}" aria-pressed="${idx === sel}">
+        <rect class="pc-hit" x="${cx - step / 2}" y="${top}" width="${step}" height="${ih + bot}"/>${body}<text class="pc-x" x="${cx}" y="${H - 9}" text-anchor="middle">${r[0]}</text></g>`;
+    }).join("");
+    return `<svg viewBox="0 0 ${W} ${H}" role="group" aria-label="${s.y} season, ${s.w.length} weeks">${ticks}
+      ${poX ? `<rect class="cc-po" x="${poX}" y="${top - 6}" width="${W - right - poX}" height="${ih + 6}"/><text class="cc-po-t" x="${W - right - 2}" y="${top + 3}" text-anchor="end">Playoffs</text>` : ""}${bars}</svg>`;
+  }
+
+  function careerWeek(c, all, i) {
+    const { s, r } = all[i];
+    const [wk, pts, code, team, opp, nfl, raw, app, gid, game] = r;
+    const played = ccPlayed(r), soon = ccUpcoming(s, r);
+    const live = !s.over && s.y === IDX.current && wk === s.last && !soon;
+    const nflTxt = nfl === "FA" ? "Not on an NFL team" : `${esc(nfl || "")}${game ? " " + esc(game[0]) + (game[1] ? " · " + esc(ccKick(game[1])) : "") : nfl ? " · bye week" : ""}`;
+    const where = code === "S" || code === "B"
+      ? `<span class="cc-tag ${code === "S" ? "start" : "bench"}">${code === "S" ? "Started" : "On the bench"}</span> for ${ccTeamTxt(s, team)}${opp ? ` against ${ccTeamTxt(s, opp)}` : ""}`
+      : s.pre ? `<span class="cc-tag pre">Before the league</span> Points in the league's current scoring rules.`
+      : `<span class="cc-tag fa">Free agent or waivers</span> Not on a league team that week${played ? ": these are the points he'd have scored for one." : "."}`;
+    const rows = Object.keys(app).map(Number).sort((x, y) => Math.abs(app[y]) - Math.abs(app[x])).map(id => {
+      const raw1 = BRACKET.has(id) ? "" : raw[id] != null ? (Math.round(raw[id] * 10) / 10).toLocaleString() : "";
+      return `<tr><td>${esc(STAT[id] || "Stat #" + id)}</td><td class="n muted">${raw1}</td><td class="n"><b class="${app[id] < 0 ? "neg" : ""}">${app[id] > 0 ? "+" : ""}${app[id].toFixed(2)}</b></td></tr>`;
+    }).join("");
+    const prev = all[i - 1], next = all[i + 1];
+    const navTxt = x => `Week ${x.r[0]}${x.s !== s ? ", " + x.s.y : ""}`;
+    const box = gid && (code === "S" || code === "B") ? `#/matchups?${new URLSearchParams({ ...(s.y !== IDX.current ? { season: s.y } : {}), week: wk, game: gid })}` : "";
+    return `<div class="cc-nav"><button type="button" class="linkbtn" data-cc-step="-1"${prev ? "" : " disabled"} aria-label="${prev ? "Previous: " + esc(navTxt(prev)) : "No earlier week"}">‹ ${prev ? esc(navTxt(prev)) : ""}</button>
+        <button type="button" class="linkbtn" data-cc-step="1"${next ? "" : " disabled"} aria-label="${next ? "Next: " + esc(navTxt(next)) : "No later week"}">${next ? esc(navTxt(next)) : ""} ›</button></div>
+      <div class="cc-wk-head"><div style="min-width:0"><h3 class="cc-wk-t">Week ${wk}, ${s.y}${s.po && wk > s.po ? ' <span class="cc-tag po">Playoffs</span>' : ""}</h3>
+        <div class="team-mgr">${nflTxt}</div></div>
+        <div class="stat-pts">${played ? pts.toFixed(1) : "–"}<small>fantasy pts</small></div></div>
+      <p class="cc-where">${where}</p>
+      ${live ? `<p class="note live">This week is still being played.</p>` : ""}
+      ${played ? `<div class="stat-line">${esc(statLine(c.p, raw)) || "No recorded stats"}</div>
+        ${rows ? `<table class="stat-tbl"><thead><tr><th>Scoring</th><th class="n">Stat</th><th class="n">Pts</th></tr></thead><tbody>${rows}</tbody></table>` : ""}`
+        : `<p class="muted">${soon ? `His game hasn't started yet: ${esc(ccKick(game[1]))}.` : !game && nfl && nfl !== "FA" ? `${esc(nfl)} didn't play this week (bye).` : "No stats: he didn't play (injured, inactive or not on an active roster)."}</p>`}
+      ${box ? `<p><a class="wk-link" href="${box}">Open the box score ›</a></p>` : ""}`;
+  }
+
+  async function openCareer(pid, focus, opener) {
+    const back = opener || document.activeElement;
+    const sheet = document.createElement("div");
+    sheet.className = "share-modal stat-modal cc-modal";
+    sheet.innerHTML = `<div class="share-sheet cc-sheet" role="dialog" aria-modal="true" aria-labelledby="cc-name" tabindex="-1">${skel("Loading his career…", "list", 5)}</div>`;
+    document.body.appendChild(sheet);
+    document.body.classList.add("cc-open");
+    const box = sheet.firstElementChild;
+    const close = () => {
+      sheet.remove(); document.body.classList.remove("cc-open"); document.removeEventListener("keydown", onKey);
+      if (state.params.get("card")) { const p = new URLSearchParams(state.params); p.delete("card"); state.params = p; history.replaceState(null, "", location.hash.split("?")[0] + (p.toString() ? "?" + p : "")); }
+      if (back && back.isConnected) back.focus();
+    };
+    const onKey = e => {
+      if (e.key === "Escape") return close();
+      if (e.key === "Tab") { // keep focus inside the card
+        const f = [...box.querySelectorAll('button:not([disabled]), a[href], [tabindex="0"], summary')].filter(x => x.offsetParent !== null);
+        if (!f.length) return;
+        if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    sheet.addEventListener("click", e => { if (e.target === sheet || e.target.closest(".cc-close") || e.target.closest(".cc-sheet a[href^='#']")) close(); });
+    let c, P = null;
+    try { [c, P] = await Promise.all([loadCareer(pid), loadPlayers().catch(() => null)]); }
+    catch (_) { box.innerHTML = `<p class="empty">Couldn't load this player's career. Try again in a minute.</p><button type="button" class="linkbtn cc-close">Close</button>`; return; }
+    if (!sheet.isConnected) return;
+    const S = careerSummary(c), all = S.all;
+    // start on the week asked for, else his latest week with a stat line
+    let sel = focus ? all.findIndex(x => x.s.y === focus.season && x.r[0] === focus.week) : -1;
+    if (sel < 0) { sel = all.length - 1; while (sel > 0 && !(all[sel].r[1] != null && Object.keys(all[sel].r[6]).length)) sel--; }
+    const team = (all.slice().reverse().find(x => x.r[5]) || { r: [] }).r[5] || "";
+    const yrs = c.s.map(s => s.y), span = yrs.length > 1 ? `${yrs[0]}–${yrs[yrs.length - 1]}` : String(yrs[0]);
+    const inLeague = new Set(S.mine.map(x => x.s.y)).size, leagueYrs = c.s.filter(s => !s.pre).length;
+    const allPts = S.played.reduce((a, x) => a + x.r[1], 0), top = S.played.slice().sort((a, b) => b.r[1] - a.r[1])[0];
+    const hl = [];
+    if (S.best) hl.push(`<b>${S.best.r[1].toFixed(1)}</b> best league week: ${S.best.s.y} week ${S.best.r[0]}, for ${ccTeamTxt(S.best.s, S.best.r[3])}`);
+    if (S.playoff.length) hl.push(`<b>${S.playoff.reduce((a, x) => a + x.r[1], 0).toFixed(1)}</b> pts in ${S.playoff.length} league playoff start${S.playoff.length === 1 ? "" : "s"}`);
+    if (S.away && S.away.pts >= 20) hl.push(`<b>${S.away.pts.toFixed(1)}</b> pts for ${ccTeamTxt(S.away.s, S.away.to)} after ${ccTeamTxt(S.away.s, S.away.from)} let him go (${S.away.s.y}, week ${S.away.wk})`);
+    if (S.pre.length && S.mine.length) hl.push(`<b>${S.pre.reduce((a, x) => a + x.r[1], 0).toFixed(1)}</b> pts in ${S.pre.length} game${S.pre.length === 1 ? "" : "s"} before the league started (${S.pre[0].s.y}–${S.pre[S.pre.length - 1].s.y}), in its scoring`);
+    if (!S.mine.length && top) hl.unshift(`<b>${top.r[1].toFixed(1)}</b> best week: ${top.s.y} week ${top.r[0]}${top.r[9] ? ", " + esc(top.r[5]) + " " + esc(top.r[9][0]) : ""}`);
+    if (S.unclaimed.length) hl.push(`<b>${S.unclaimed.reduce((a, x) => a + x.r[1], 0).toFixed(1)}</b> pts in ${S.unclaimed.length} week${S.unclaimed.length === 1 ? "" : "s"} no league team had him`);
+    const drafts = c.s.filter(s => s.draft).map(s => { const [rd, rp, , tid, dr, fin, keep] = s.draft; return `${s.y}: ${keep ? "kept" : `round ${rd}, pick ${rp}`} by ${ccTeamTxt(s, tid)}${dr ? ` · drafted ${esc(c.p)}${dr}` : ""}${fin && s.over ? `, finished ${esc(c.p)}${fin}` : ""}`; });
+    const seasonTbl = `<table class="stat-tbl cc-tbl"><thead><tr><th>Season</th><th class="n">Games</th><th class="n">Pts</th><th class="n">Per game</th><th class="n">Started</th></tr></thead><tbody>${c.s.slice().reverse().map(s => {
+      const g = s.w.filter(r => r[1] != null && (Object.keys(r[6]).length || Math.abs(r[1]) > 0.01)), pts = g.reduce((a, r) => a + r[1], 0);
+      const on = s.w.filter(r => r[2] === "S" || r[2] === "B").length, st = s.w.filter(r => r[2] === "S").length;
+      return `<tr><td>${s.y}${s.pre ? ' <small class="muted">before the league</small>' : ""}</td><td class="n">${g.length}</td><td class="n"><b>${pts.toFixed(1)}</b></td><td class="n">${g.length ? (pts / g.length).toFixed(1) : "–"}</td><td class="n">${on ? `${st} of ${on}` : '<span class="muted">–</span>'}</td></tr>`;
+    }).join("")}</tbody></table>`;
+    const ledger = S.led.length ? `<table class="stat-tbl cc-tbl"><thead><tr><th>Manager</th><th class="n">Weeks</th><th class="n">Started pts</th><th class="n">Bench pts</th><th class="n">Pts against</th></tr></thead><tbody>${S.led.map(o =>
+      `<tr><td>${esc(memberName(o.m))}</td><td class="n">${o.wk || "–"}</td><td class="n"><b>${o.wk ? o.st.toFixed(1) : "–"}</b></td><td class="n">${o.wk ? o.be.toFixed(1) : "–"}</td><td class="n">${o.vsN ? `${o.vs.toFixed(1)} <small class="muted">(${o.vsN})</small>` : "–"}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">He's never been on a league team.</p>`;
+    box.innerHTML = `<div class="cc-top"><div class="stat-head cc-head">${pPhoto({ id: c.id, name: c.n, pos: c.p, team }).replace('width="28" height="28"', 'width="56" height="56"')}
+        <div style="min-width:0"><h2 class="stat-name" id="cc-name">${esc(c.n)}</h2><div class="team-mgr"><span class="slot ${esc(c.p)}">${esc(c.p)}</span> ${team && team !== "FA" ? esc(team) + " · " : ""}${span}${inLeague ? "" : " · never on a league team"}</div></div>
+        <button type="button" class="cc-x cc-close" aria-label="Close the career card">${ic("x")}</button></div></div>
+      <div class="pc-tiles cc-tiles">${S.mine.length ? `<div><span>League pts</span><b>${S.started.reduce((a, x) => a + x.r[1], 0).toFixed(1)}</b><small>in ${S.started.length} start${S.started.length === 1 ? "" : "s"}</small></div>
+        <div><span>Seasons</span><b>${inLeague}</b><small>of ${leagueYrs} on a team</small></div>
+        <div><span>Managers</span><b>${S.owners.size}</b><small>have had him</small></div>
+        <div><span>Weeks</span><b>${S.mine.length}</b><small>on a league team</small></div>`
+        : `<div><span>Fantasy pts</span><b>${allPts.toFixed(1)}</b><small>since ${yrs[0]}, league scoring</small></div>
+        <div><span>Games</span><b>${S.played.length}</b><small>with a stat line</small></div>
+        <div><span>Per game</span><b>${S.played.length ? (allPts / S.played.length).toFixed(1) : "–"}</b><small>pts</small></div>
+        <div><span>Seasons</span><b>${c.s.length}</b><small>${span}</small></div>`}</div>
+      ${hl.length ? `<ul class="cc-hl">${hl.map(h => `<li>${h}</li>`).join("")}</ul>` : ""}
+      <div class="cc-grid"><section class="cc-chart" aria-label="Every week of a season">
+          <div class="cc-pick"><label class="field cc-sel">Season <select id="cc-season">${c.s.slice().reverse().map(s => `<option value="${s.y}">${s.y}${s.pre ? " (before the league)" : ""}</option>`).join("")}</select></label>
+            <p class="cc-season-sum" aria-live="polite"></p></div>
+          <div class="wc-legend cc-legend" aria-hidden="true"></div>
+          <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><pattern id="pc-fa" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="pc-fa-bg" width="4" height="4"/><line class="pc-fa-ln" x1="0" y1="0" x2="0" y2="4"/></pattern></defs></svg>
+          <div class="cc-rows"></div><div class="cc-stints"></div>
+          <p class="pc-detail">Tap any week, or use ← → to step through every week.</p></section>
+        <section class="cc-week" aria-live="polite" aria-label="Selected week"></section></div>
+      <h3 class="cc-h">Season by season</h3>${seasonTbl}
+      ${drafts.length ? `<p class="cc-draft">${drafts.map(d => `<span>${d}</span>`).join("")}</p>` : ""}
+      <h3 class="cc-h">With each manager</h3>${ledger}
+      <p class="note">Points in this league's scoring. Weeks on a league team come from its box scores; other weeks from his NFL stat line that week. <b>Pts against</b>: points he scored in a starting lineup facing that manager (games in brackets).</p>
+      <button type="button" class="linkbtn cc-close">Close</button>`;
+    // the season picked in the dropdown: its bars, a one-line summary, and its stints from the player history file
+    // (who had him, how he got there and how he left)
+    const HOW = { T: "traded for", W: "picked up", K: "on the roster from week 1" };
+    const offsets = {};
+    c.s.reduce((n, s) => { offsets[s.y] = n; return n + s.w.length; }, 0);
+    const pick = box.querySelector("#cc-season");
+    let curY = null;
+    const showSeason = yr => {
+      if (yr === curY) return;
+      curY = yr; pick.value = String(yr);
+      const s = c.s.find(x => x.y === yr);
+      const g = s.w.filter(ccPlayed), pts = g.reduce((a, r) => a + r[1], 0);
+      const nfl = [...new Set(s.w.map(r => r[5]).filter(t => t && t !== "FA"))];
+      box.querySelector(".cc-season-sum").textContent = `${nfl.join(" → ")}${nfl.length ? " · " : ""}${pts.toFixed(1)} pts in ${g.length} game${g.length === 1 ? "" : "s"}${g.length ? ` · ${(pts / g.length).toFixed(1)} per game` : ""}`;
+      box.querySelector(".cc-legend").innerHTML = (s.pre ? `<span><i class="sw pre"></i>Before the league (in its scoring)</span>`
+        : `<span><i class="sw won"></i>Started</span><span><i class="sw lost"></i>Bench</span><span><i class="sw fa"></i>Free agent / waivers</span>`) + `<span>– didn't play · b bye</span>`;
+      box.querySelector(".cc-rows").innerHTML = careerSeasonChart(c, s, offsets[yr], sel);
+      const st = P && P.players[String(pid)] ? P.players[String(pid)].s.filter(x => x[0] === yr) : [];
+      box.querySelector(".cc-stints").innerHTML = st.length ? st.map(([, tid, first, last, , , , how, out]) => `<span>${ccTeamTxt(s, tid)} · ${how[0] === "D" ? "drafted " + how.replace("D", "R") : HOW[how] || ""} · wk ${first === last ? first : first + "–" + last}${out === "X" ? " · dropped" : out === "T" ? " · traded away" : ""}</span>`).join("")
+        : `<span class="muted">${s.pre ? `Before the league, which started in ${Math.min(...IDX.seasons)}` : `Not on a league team in ${yr}`}</span>`;
+    };
+    const weekBox = box.querySelector(".cc-week");
+    const select = (i, focusBar) => {
+      if (i < 0 || i >= all.length) return;
+      sel = i;
+      showSeason(all[i].s.y);
+      box.querySelectorAll(".cc-wk").forEach(g => { const on = Number(g.dataset.ccI) === i; g.classList.toggle("sel", on); g.setAttribute("aria-pressed", on); g.tabIndex = on ? 0 : -1; });
+      weekBox.innerHTML = careerWeek(c, all, i);
+      const bar = box.querySelector(`.cc-wk[data-cc-i="${i}"]`);
+      if (focusBar && bar) bar.focus();
+    };
+    select(sel);
+    // a new season: keep the same week number when it has one, else its last week
+    pick.addEventListener("change", () => {
+      const yr = Number(pick.value), s = c.s.find(x => x.y === yr), wk = all[sel].r[0];
+      const j = s.w.findIndex(r => r[0] === wk);
+      select(offsets[yr] + (j >= 0 ? j : s.w.length - 1));
+    });
+    box.addEventListener("click", e => {
+      const g = e.target.closest("[data-cc-i]");
+      if (g) { select(Number(g.dataset.ccI)); if (matchMedia("(max-width: 699px)").matches) weekBox.scrollIntoView({ block: "nearest", behavior: "smooth" }); return; }
+      const st = e.target.closest("[data-cc-step]");
+      if (st) { select(sel + Number(st.dataset.ccStep)); const again = weekBox.querySelector(`[data-cc-step="${st.dataset.ccStep}"]`); if (again && !again.disabled) again.focus(); }
+    });
+    box.addEventListener("keydown", e => {
+      const g = e.target.closest && e.target.closest("[data-cc-i]");
+      if (!g) return;
+      const i = Number(g.dataset.ccI);
+      const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: all.length - 1 }[e.key];
+      if (to != null) { e.preventDefault(); select(Math.max(0, Math.min(all.length - 1, to)), true); }
+      else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(i, true); }
+    });
+    // swipe the week panel to step (phones)
+    let sx = null;
+    weekBox.addEventListener("touchstart", e => { sx = e.touches[0].clientX; }, { passive: true });
+    weekBox.addEventListener("touchend", e => { if (sx == null) return; const dx = e.changedTouches[0].clientX - sx; sx = null; if (Math.abs(dx) > 60) select(sel + (dx < 0 ? 1 : -1)); });
+    box.focus();
+  }
+
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-career]");
+    if (!b) return;
+    e.preventDefault();
+    const s = Number(b.dataset.careerSeason), w = Number(b.dataset.careerWeek);
+    openCareer(b.dataset.career, s && w ? { season: s, week: w } : null, b.closest(".stat-modal") ? null : b);
+  });
 
   document.addEventListener("click", e => {
     const line = e.target.closest("[data-stat]");

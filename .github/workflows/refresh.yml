@@ -52,12 +52,26 @@ jobs:
           path: .site-check-ok
           key: ${{ steps.code.outputs.key }}
 
+      # Career cards need every league player's weekly stat lines; finished seasons never change, so they're kept
+      # between runs (build.py refetches the current season when a new week is final or the copy is 3 hours old).
+      - uses: actions/cache/restore@v4
+        with:
+          path: .cache/career
+          key: career-${{ github.run_id }}
+          restore-keys: career-
+
       - name: Pull league data from ESPN
         env:
           ESPN_LEAGUE_ID: ${{ secrets.ESPN_LEAGUE_ID }}
           ESPN_S2: ${{ secrets.ESPN_S2 }}
           ESPN_SWID: ${{ secrets.ESPN_SWID }}
         run: python3 build.py
+
+      - uses: actions/cache/save@v4
+        if: hashFiles('.cache/career/*.json') != ''
+        with:
+          path: .cache/career
+          key: career-${{ github.run_id }}
 
       # If either check fails, the job stops here and the last good version stays live.
       - name: Check the data and code (every build)
