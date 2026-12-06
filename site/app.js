@@ -1189,6 +1189,69 @@
     }
     return playing ? { label: "Live", live: true, playing, left } : left ? { label: `${left} to play`, live: false, playing, left } : { label: "Final", live: false, playing, left };
   }
+  // ---------------------------------------------------------------- record watch
+  // While the week is being played: league records (Record book, finished weeks only) that a live team, player or
+  // matchup has broken or could still reach. Kinds: highest team score, lowest, best player game, highest combined
+  // score, biggest margin. "new" = past the record (final, or still playing), "reach" = projected to get within
+  // RW_REACH points with starters left, "list" = will land in the top 5 of that record. The worker sends the
+  // "Record watch" alert when one is broken.
+  const RW_REACH = 12;
+  function recordWatch(wk, tmap) {
+    const R = (IDX.history || {}).records || {};
+    if (!wk || wk.final || !R.highScores || !R.highScores.length) return [];
+    const T = id => (tmap || teamById)[id] || { name: "Team " + id };
+    const who = e => `${e.winner ? `${esc(e.winner.team)} over ${esc(e.loser.team)}` : esc(e.team || "")}, ${e.season} week ${e.week}`;
+    const rank = (list, v, key, asc) => list.filter(e => asc ? e[key] < v : e[key] > v).length + 1;
+    const starters = sd => (sd.lineup || []).filter(p => p.slot !== "BE" && p.slot !== "IR");
+    const remaining = sd => starters(sd).filter(p => ["pre", "in"].includes(nflState(p.team)));
+    // ESPN's live projection for the team when we have it, else points so far plus what's projected for players to come
+    const projOf = sd => sd.proj != null ? sd.proj : sd.pts + remaining(sd).reduce((a, p) => a + Math.max(0, (p.proj || 0) - (nflState(p.team) === "in" ? p.pts : 0)), 0);
+    const out = [], H = R.highScores, Lw = R.lowScores || [], P = R.playerGames || [], C = R.shootouts || [], M = R.blowouts || [];
+    // this week's best team score and starter game: if two pass a record the same week, only the higher one holds it
+    const ok = g => g.sides.length === 2 && !g.sides.some(sd => !starters(sd).length);
+    const wkTeams = wk.games.filter(ok).flatMap(g => g.sides.map(sd => sd.pts)).sort((x, y) => y - x);
+    const wkPlayers = wk.games.filter(ok).flatMap(g => g.sides.flatMap(sd => starters(sd).map(p => p.pts))).sort((x, y) => y - x);
+    const above = (arr, v) => arr.filter(x => x > v).length;
+    for (const g of wk.games) {
+      // a side without a lineup (data not in yet) would read as "done" with 0 points: skip the game
+      if (g.sides.length !== 2 || g.sides.some(sd => !starters(sd).length)) continue;
+      const [a, b] = g.sides, leftA = remaining(a).length, leftB = remaining(b).length, anyLeft = leftA + leftB > 0;
+      for (const [sd, left] of [[a, leftA], [b, leftB]]) {
+        const nm = esc(T(sd.team).name), pr = projOf(sd);
+        if (sd.pts > H[0].pts && above(wkTeams, sd.pts)) out.push({ lvl: "list", kind: "high", g, head: `${nm}: ${fmt(sd.pts)}${left ? " and counting" : ""}`, text: `Past the old record (${fmt(H[0].pts)}), but another team has more this week: the ${ordinal(1 + above(wkTeams, sd.pts))}-highest score in league history.` });
+        else if (sd.pts > H[0].pts) out.push({ lvl: "new", kind: "high", g, head: `${nm}: ${fmt(sd.pts)}${left ? " and counting" : ""}`, text: `${left ? "Past" : "A new league record, past"} the highest score in league history, ${fmt(H[0].pts)} by ${who(H[0])}.`, short: `${T(sd.team).name} ${fmt(sd.pts)}: new league record` });
+        else if (left && pr >= H[0].pts - RW_REACH) out.push({ lvl: "reach", kind: "high", g, head: `${nm}: ${fmt(sd.pts)}, projected ${fmt(pr)}`, text: `${fmt(H[0].pts - sd.pts)} from the league record (${fmt(H[0].pts)}, ${who(H[0])}) with ${left} starter${left === 1 ? "" : "s"} to go.`, short: `${T(sd.team).name} ${fmt(H[0].pts - sd.pts)} from the record` });
+        else if (H.length >= 5 && (left ? pr : sd.pts) >= H[4].pts) { const n = rank(H, left ? pr : sd.pts, "pts"); out.push({ lvl: "list", kind: "high", g, head: `${nm}: ${fmt(sd.pts)}${left ? `, projected ${fmt(pr)}` : ""}`, text: `${left ? "On pace for" : "That's"} the ${ordinal(n)}-highest score in league history.` }); }
+        if (Lw.length && !left && sd.pts < Lw[0].pts) out.push({ lvl: "new", kind: "low", g, head: `${nm}: ${fmt(sd.pts)}`, text: `The lowest score in league history, below ${fmt(Lw[0].pts)} by ${who(Lw[0])}.`, short: `${T(sd.team).name} ${fmt(sd.pts)}: lowest ever` });
+        else if (Lw.length && left && left <= 3 && pr < Lw[0].pts + 5) out.push({ lvl: "reach", kind: "low", g, head: `${nm}: ${fmt(sd.pts)}, projected ${fmt(pr)}`, text: `Flirting with the lowest score in league history (${fmt(Lw[0].pts)}, ${who(Lw[0])}).` });
+        for (const p of starters(sd)) {
+          if (!P.length) break;
+          const st = nflState(p.team);
+          if (p.pts > P[0].pts && above(wkPlayers, p.pts)) out.push({ lvl: "list", kind: "player", g, head: `${esc(p.name)}: ${fmt(p.pts)}${st === "in" ? " and counting" : ""}`, text: `Past the old record (${fmt(P[0].pts)}), but another starter has more this week: the ${ordinal(1 + above(wkPlayers, p.pts))}-best starter game in league history. For ${nm}.` });
+          else if (p.pts > P[0].pts) out.push({ lvl: "new", kind: "player", g, head: `${esc(p.name)}: ${fmt(p.pts)}${st === "in" ? " and counting" : ""}`, text: `The best game by a starter in league history, past ${esc(P[0].name)}'s ${fmt(P[0].pts)} (${who(P[0])}). For ${nm}.`, short: `${p.name} ${fmt(p.pts)}: best player game ever` });
+          else if (st === "in" && p.pts >= P[0].pts - 15) out.push({ lvl: "reach", kind: "player", g, head: `${esc(p.name)}: ${fmt(p.pts)} and playing`, text: `${fmt(P[0].pts - p.pts)} from the best starter game in league history (${esc(P[0].name)}, ${fmt(P[0].pts)}, ${who(P[0])}). For ${nm}.`, short: `${p.name} ${fmt(P[0].pts - p.pts)} from the record` });
+          else if (st === "post" && P.length >= 5 && p.pts >= P[4].pts) out.push({ lvl: "list", kind: "player", g, head: `${esc(p.name)}: ${fmt(p.pts)}`, text: `The ${ordinal(rank(P, p.pts, "pts"))}-best starter game in league history. For ${nm}.` });
+        }
+      }
+      const both = a.pts + b.pts, bothPr = projOf(a) + projOf(b), gap = Math.abs(a.pts - b.pts), gapPr = Math.abs(projOf(a) - projOf(b));
+      const pair = `${esc(T(a.team).name)} vs ${esc(T(b.team).name)}`;
+      if (C.length && both > C[0].combined) out.push({ lvl: "new", kind: "combined", g, head: `${pair}: ${fmt(both)} combined`, text: `${anyLeft ? "Past" : "A new league record, past"} the highest-scoring matchup in league history, ${fmt(C[0].combined)} (${who(C[0])}).`, short: `${T(a.team).name} vs ${T(b.team).name}: highest-scoring matchup ever` });
+      else if (C.length && anyLeft && bothPr >= C[0].combined - RW_REACH) out.push({ lvl: "reach", kind: "combined", g, head: `${pair}: ${fmt(both)} combined, projected ${fmt(bothPr)}`, text: `The highest-scoring matchup in league history is ${fmt(C[0].combined)} (${who(C[0])}).` });
+      if (M.length && gap > M[0].margin) out.push({ lvl: "new", kind: "margin", g, head: `${pair}: a ${fmt(gap)}-point gap`, text: `${anyLeft ? "Currently past" : "A new league record, past"} the biggest blowout in league history, ${fmt(M[0].margin)} (${who(M[0])}).`, short: `${T(a.team).name} vs ${T(b.team).name}: biggest blowout ever` });
+      else if (M.length && anyLeft && gapPr >= M[0].margin - RW_REACH) out.push({ lvl: "reach", kind: "margin", g, head: `${pair}: up ${fmt(gap)}, projected ${fmt(gapPr)}`, text: `The biggest blowout in league history is ${fmt(M[0].margin)} (${who(M[0])}).` });
+    }
+    const order = { new: 0, reach: 1, list: 2 };
+    return out.sort((x, y) => order[x.lvl] - order[y.lvl]);
+  }
+  function recordWatchPanel(wk, w) {
+    if (!liveWeek(w)) return "";
+    const items = recordWatch(wk).map(x => ({ ...x, link: href("matchups", { week: w, game: x.g.id }) }));
+    if (!items.length) return "";
+    const TAG = { new: "Record", reach: "Within reach", list: "Top 5" };
+    return section(`Record watch <a class="wk-link" href="${href("history", {}, "records")}">Record book ›</a>`, "League records a team, player or matchup has broken this week, or could still reach. Tap one for the game.",
+      `<ul class="rw-list">${items.slice(0, 6).map(x => `<li class="rw-item rw-${x.lvl}"><a href="${x.link}"><span class="rw-tag">${x.lvl === "new" ? ic("trophy") : ""}${TAG[x.lvl]}</span><b class="rw-head">${x.head}</b><span class="rw-text">${x.text}</span></a></li>`).join("")}</ul>`);
+  }
+
   // The NFL games of a week other than the live one (the build only has this week's): ESPN's scoreboard, read once
   // per week per visit. Returns the games, null while loading (the tab redraws when they arrive) or "error".
   const NFLWK = {};
@@ -1590,6 +1653,7 @@
       ${matchupNav("")}
       ${weekStrip(w)}
       ${wk.final ? recapCard(w) : ""}
+      ${recordWatchPanel(wk, w)}
       ${topPerformers(wk)}
       ${feedPanel(w)}
       ${thisWeekStrip(w)}
@@ -5919,6 +5983,7 @@
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
     ["2026-12-08", [
+      ["Record watch", "Matchups, while games are on", "When a team, player or matchup breaks a league record or gets close (highest or lowest score, best player game, highest-scoring matchup, biggest blowout), it shows on Matchups and in the live score bar. Turn on \"League record broken\" in Alerts to get a notification.", "#/matchups"],
       ["Career cards", "History → Player history, and Career card › on any player card", "Every week of a player's career since 2018, one season at a time: whether he started, sat on a league bench, was a free agent or on waivers, or played before the league began, with his NFL opponent, stat line and points in this league's scoring. Step through every week with the arrows or a swipe. Also: his best league week, playoff points, the one that got away, and what he scored for (and against) each manager. Search now finds any fantasy-relevant player since 2018, not just league players.", "#/history/players"],
     ]],
     ["2026-12-01", [
@@ -6389,7 +6454,8 @@
     ["Live games", [["redzone", "Red zone", "When one of your starters' NFL teams gets inside the 20, once per drive, with the down and distance."],
       ["redzoneAgainst", "Red zone against you", "The same for your opponent's starters."],
       ["hurt", "Left the game", "When one of your starters is hurt during his game (questionable to return, ruled out, being evaluated) and when he comes back."],
-      ["hurtAgainst", "Opponent left the game", "The same for your opponent's starters."]]],
+      ["hurtAgainst", "Opponent left the game", "The same for your opponent's starters."],
+      ["recordwatch", "League record broken", "When any team, player or matchup passes a league record during the week (highest or lowest score, best player game, highest-scoring matchup, biggest blowout)."]]],
     ["Big plays", [["plays", "Your starters' big plays", "Touchdowns, 40+ yard plays, 50+ yard field goals and defensive scores."],
       ["playsAgainst", "Big plays against you", "The same plays by your opponent's starters."],
       ["playsAll", "Every big play in the league", "All of them, for every team. Busy on Sundays."]]],
@@ -6400,7 +6466,7 @@
     ["Site games", [["picks", "Picks reminder", "3 hours before Pick'em locks and before Sunday's games, if you haven't made your picks."]]],
     ["Season", [["wrapped", "League Wrapped is ready", "Once a season, the day after the championship: your season as a story to watch and share."]]],
   ];
-  const ALERT_DEFAULTS = { lead: true, wire: true, final: true, plays: true, playsAgainst: false, playsAll: false, trouble: true, waivers: true, trades: true, tradesAll: false, picks: false, talk: true, practice: true , redzone: true, redzoneAgainst: false, hurt: true, hurtAgainst: false, wrapped: true };
+  const ALERT_DEFAULTS = { lead: true, wire: true, final: true, plays: true, playsAgainst: false, playsAll: false, trouble: true, waivers: true, trades: true, tradesAll: false, picks: false, talk: true, practice: true , redzone: true, redzoneAgainst: false, hurt: true, hurtAgainst: false, recordwatch: true, wrapped: true };
   const AL = { key: undefined, sub: null, busy: false, msg: "", err: false };
   const alertCfg = () => {
     const c = store.get("alerts", {}) || {};
@@ -7592,7 +7658,9 @@
       const side = (sd, i) => `<span class="tk-side${lead === i ? " tk-lead" : ""}"><span class="tk-abbr">${short(tm[sd.team])}</span><span class="tk-pts">${sd.pts.toFixed(1)}</span></span>`;
       return `<span class="tk-game${mine(g) ? "" : " mine"}">${side(a, 0)}${side(b, 1)}</span>`;
     });
-    const run = games.join("");
+    // records broken or within reach lead the crawl
+    const recs = recordWatch(wk, tm).filter(x => x.short).slice(0, 3).map(x => `<span class="tk-rec">${ic("trophy")}${esc(x.short)}</span>`);
+    const run = recs.join("") + games.join("");
     if (!el) {
       // a labeled region (for screen readers' landmark list) holding the ticker link
       const wrap = document.createElement("aside");
@@ -7606,7 +7674,7 @@
     el.href = "#/matchups";
     el.setAttribute("aria-label", "Live scores: open matchups");
     // two copies back to back so the crawl loops without a gap; the speed follows the length
-    el.innerHTML = `<span class="tk-live">LIVE</span><span class="tk-track" style="--tk-dur:${Math.max(25, games.length * 7)}s"><span class="tk-run">${run}</span><span class="tk-run" aria-hidden="true">${run}</span></span>`;
+    el.innerHTML = `<span class="tk-live">LIVE</span><span class="tk-track" style="--tk-dur:${Math.max(25, (games.length + recs.length * 2) * 7)}s"><span class="tk-run">${run}</span><span class="tk-run" aria-hidden="true">${run}</span></span>`;
   }
   function updateLiveChip() {
     const chip = document.getElementById("live-chip");

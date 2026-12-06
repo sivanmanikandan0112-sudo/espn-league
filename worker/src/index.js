@@ -1763,7 +1763,7 @@ async function watchdog(env, now, ctx) {
 const ALERT_CRON = "0-59 * * * *";
 const ALERT_KINDS = { lead: true, wire: true, final: true, plays: true, playsAgainst: false, playsAll: false, trouble: true,
   waivers: true, trades: true, tradesAll: false, picks: false, talk: true, practice: true,
-  redzone: true, redzoneAgainst: false, hurt: true, hurtAgainst: false, wrapped: true };
+  redzone: true, redzoneAgainst: false, hurt: true, hurtAgainst: false, recordwatch: true, wrapped: true };
 const SUBS_KEY = "push:subs";
 const SUBS_MAX = 36; // each alert is one request; this keeps a busy minute inside the worker's per-run limit
 const LEAD_GAP_MS = 10 * 60e3;   // at most one lead-change alert per matchup every 10 minutes
@@ -1993,7 +1993,61 @@ async function matchupAlerts(env, box, info, yr, week, now) {
   // red zone trips by your starters' NFL teams, and starters who leave (or come back to) their game
   try { if (redZoneAlerts(box, lv, await nflBoard(), S, nm)) changed = true; } catch (e) { console.log("red zone check failed", String(e)); }
   try { await hurtAlerts(env, box, lv, nfl, yr, week, nm, now); } catch (e) { console.log("in-game injury check failed", String(e)); }
+  try { if (await recordAlerts(env, box, lv, nfl, S, nm)) changed = true; } catch (e) { console.log("record watch failed", String(e)); }
   if (changed) await env.PICKEM.put(key, JSON.stringify(S), { expirationTtl: 21 * 86400 });
+}
+
+// Record watch: a team, player or matchup this week passes a league record (the Record book in index.js, finished
+// weeks only). One alert per record and subject per week, to everyone who has it on. Totals that only go up (high
+// score, player game, combined) alert as soon as they pass; the lowest score and the biggest margin wait until every
+// starter in the matchup is done, since they can still change back.
+async function leagueRecords(env) {
+  return cached("league-records", 3600, async () => {
+    const r = await fetch(SITE_DATA(env) + "index.js", { cf: { cacheTtl: 600 } });
+    if (!r.ok) throw new Error("index.js " + r.status);
+    const R = (parseAssigned(await r.text()).history || {}).records || {};
+    const top = k => (R[k] || [])[0] || null;
+    return { high: top("highScores"), low: top("lowScores"), player: top("playerGames"), combined: top("shootouts"), margin: top("blowouts") };
+  });
+}
+async function recordAlerts(env, box, lv, nfl, S, nm) {
+  const R = await leagueRecords(env);
+  if (!R.high) return false;
+  S.rec = S.rec || {};
+  let changed = false;
+  const stateOf = p => (nfl[p.team] || {}).state || "none";
+  const starters = s => (s.lineup || []).filter(p => !["BE", "IR"].includes(p.slot));
+  const when = e => `${e.season} week ${e.week}`;
+  const pair = e => `${e.winner.team} over ${e.loser.team}`;
+  const fire = (id, title, body) => {
+    if (S.rec[id]) return;
+    S.rec[id] = 1; changed = true;
+    box.add("recordwatch", () => true, () => ({ title, tag: `rec-${id}`, url: "#/matchups", body }));
+  };
+  const ok = lv.games.filter(g => g.sides.length === 2 && !g.sides.some(sd => !starters(sd).length));
+  // only this week's best team score / starter game holds the record (a second one past the old mark doesn't alert)
+  const topTeam = Math.max(...ok.flatMap(g => g.sides.map(sd => sd.pts)));
+  const topPlayer = Math.max(...ok.flatMap(g => g.sides.flatMap(sd => starters(sd).map(p => p.pts))));
+  for (const g of ok) {
+    const [a, b] = g.sides;
+    const going = sd => starters(sd).some(p => ["pre", "in"].includes(stateOf(p)));
+    const done = !going(a) && !going(b) && starters(a).concat(starters(b)).some(p => stateOf(p) === "post");
+    for (const sd of [a, b]) {
+      if (R.high && sd.pts > R.high.pts && sd.pts >= topTeam)
+        fire(`high-${sd.team}`, "League record: highest score", `${nm(sd.team)} has ${f1(sd.pts)}${going(sd) ? " and is still playing" : ""}, past ${f1(R.high.pts)} by ${R.high.team} (${when(R.high)}).`);
+      if (R.low && done && sd.pts < R.low.pts)
+        fire(`low-${sd.team}`, "League record: lowest score", `${nm(sd.team)} finished with ${f1(sd.pts)}, below ${f1(R.low.pts)} by ${R.low.team} (${when(R.low)}).`);
+      for (const p of starters(sd))
+        if (R.player && p.pts > R.player.pts && p.pts >= topPlayer)
+          fire(`player-${p.id}`, "League record: best player game", `${p.name} has ${f1(p.pts)} for ${nm(sd.team)}${stateOf(p) === "in" ? " and is still playing" : ""}, past ${R.player.name}'s ${f1(R.player.pts)} (${when(R.player)}).`);
+    }
+    const both = a.pts + b.pts, gap = Math.abs(a.pts - b.pts), [w, l] = a.pts >= b.pts ? [a, b] : [b, a];
+    if (R.combined && both > R.combined.combined)
+      fire(`combined-${g.id}`, "League record: highest-scoring matchup", `${nm(a.team)} vs ${nm(b.team)}: ${f1(both)} combined, past ${f1(R.combined.combined)} (${pair(R.combined)}, ${when(R.combined)}).`);
+    if (R.margin && done && gap > R.margin.margin)
+      fire(`margin-${g.id}`, "League record: biggest blowout", `${nm(w.team)} beat ${nm(l.team)} by ${f1(gap)}, past ${f1(R.margin.margin)} (${pair(R.margin)}, ${when(R.margin)}).`);
+  }
+  return changed;
 }
 
 // Red zone: a live NFL game's offense is inside the opponent's 20 and league starters are on that offense. One alert

@@ -2410,3 +2410,17 @@ body.cc-open { overflow: hidden; }
 .wc-legend .sw.pre { background: var(--ink-2); }
 .cc-tag.pre { background: var(--ink-2); color: var(--surface); }
 .cc-tbl small { font-weight: 500; }
+
+/* Record watch (Matchups, live weeks) */
+.rw-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+.rw-item a { display: flex; flex-direction: column; gap: 3px; height: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: inherit; text-decoration: none; }
+.rw-item a:hover { border-color: var(--ink-3); }
+.rw-item.rw-new a { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.rw-tag { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); }
+.rw-tag .ic { width: 14px; height: 14px; }
+.rw-new .rw-tag { color: var(--accent-text); }
+.rw-reach .rw-tag { color: var(--warn-text, var(--ink-2)); }
+.rw-head { font-size: 15px; overflow-wrap: anywhere; }
+.rw-text { font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.tk-rec { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 7px; background: var(--accent-fill); color: var(--accent-ink, #fff); font-weight: 700; font-size: 12px; }
+.tk-rec .ic { width: 14px; height: 14px; }
