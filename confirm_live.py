@@ -3,6 +3,9 @@
 GitHub Pages has reported a publish as successful while still serving the previous copy for an hour. This reads
 the live data/status.json until its "updated" time reaches the one this build wrote, and exits 1 if it hasn't
 after the time limit, so the run shows as failed and the worker's watchdog can alert.
+
+With CONFIRM_RETRY set (the first check, before the workflow publishes again) a miss is only a warning; exit 1 still
+tells the workflow to publish again, and the step itself doesn't fail the run.
 """
 import json
 import os
@@ -12,6 +15,7 @@ import urllib.request
 
 LIMIT = int(os.environ.get("CONFIRM_LIMIT", 300))  # seconds
 EVERY = int(os.environ.get("CONFIRM_EVERY", 15))
+RETRY = bool(os.environ.get("CONFIRM_RETRY"))
 
 
 def main():
@@ -35,11 +39,16 @@ def main():
         if waited >= LIMIT:
             break
         time.sleep(EVERY)
-    if live is None:
-        print("::error::GitHub says the publish worked, but the live site couldn't be read for %d minutes." % (LIMIT // 60))
+    mins = "%d minutes" % (LIMIT // 60) if LIMIT >= 120 else "%d seconds" % LIMIT
+    if RETRY:
+        print("::warning::The live site didn't show this build after %s (it serves data from %s; this build: %s). "
+              "Publishing it again." % (mins, live or "unreadable", built))
+    elif live is None:
+        print("::error::GitHub says the publish worked, but the live site couldn't be read for %s." % mins)
     else:
-        print("::error::GitHub says the publish worked, but after %d minutes the live site still serves data from %s "
-              "(this build: %s). Usually GitHub Pages catching up; the next refresh normally fixes it." % (LIMIT // 60, live, built))
+        print("::error::GitHub says the publish worked, but after %s the live site still serves data from %s "
+              "(this build: %s), even after publishing it twice. If the next refresh fails too, the admins get an "
+              "alert." % (mins, live, built))
     return 1
 
 
