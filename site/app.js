@@ -4975,6 +4975,7 @@
     },
 
     records(H) {
+      if (RL_DEFS[state.params.get("list")]) { setTimeout(() => fillRecordList(main.querySelector(".rl")), 0); return recordListPage(H); }
       const members = H.members.slice().sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name));
       const who = state.params.get("member") || state.recMember || "";
       state.recMember = members.some(m => m.id === who) ? who : "";
@@ -5325,7 +5326,7 @@
   // Monday night comebacks: how far behind the winner was entering Monday night, and who each side still had
   const monLine = r => `<div class="rec"><span class="rec-v">−${r.monDeficit.toFixed(1)}</span><span class="rec-who"><span><b>${esc(r.winner.team)}</b> ${fmt(r.winPts)} – ${fmt(r.losePts)} <b>${esc(r.loser.team)}</b><span class="team-mgr">Trailed ${fmt(r.monWin[0])}–${fmt(r.monLose[0])} into Monday night · ${r.monWin[1]} left vs ${r.monLose[1]}</span></span></span>${whenLink(r)}</div>`;
   // the new record lists only show once the data has them (older builds don't)
-  const recNew = (title, rows, line) => Array.isArray(rows) ? recCard(title, rows.map(line).join("")) : "";
+  const recNew = (title, rows, line, more) => Array.isArray(rows) ? recCard(title, rows.map(line).join(""), more) : "";
   const recGameLine = (r, val) => `<div class="rec"><span class="rec-v">${val}</span><span class="rec-who"><span><b>${esc(r.winner.team)}</b> ${fmt(r.winPts)} – ${fmt(r.losePts)} <b>${esc(r.loser.team)}</b><span class="team-mgr">${owners(r.winner.owners)} over ${owners(r.loser.owners)}</span></span></span>${whenLink(r)}</div>`;
   const recPlayerLine = r => `<div class="rec"><span class="rec-v">${fmt(r.pts)}</span><span class="rec-who"><span class="slot ${esc(r.pos)}">${esc(r.pos)}</span>${r.pos === "D/ST" ? "" : pPhoto({ id: r.pid, name: r.name, pos: r.pos })}<span><b>${esc(r.name)}</b><span class="team-mgr">${esc(r.team)} · ${owners(r.owners)}</span></span></span>${whenLink(r)}</div>`;
   // Points by week (My team → Schedule): your score each finished week as a bar, the league's median score as a dashed
@@ -5361,20 +5362,171 @@
       <div class="wc-legend" aria-hidden="true"><span><i class="sw won"></i>Won</span><span><i class="sw lost"></i>Lost</span><span><i class="sw med"></i>League median</span></div>
       <div class="wc-wrap"><svg viewBox="0 0 ${W} ${H}" role="group" aria-label="Your points each week, with the league median">${ticks}${bars}</svg><div class="wc-tip" aria-hidden="true"></div></div></figure>`;
   }
-  const recCard = (title, rows) => `<section class="rec-card"><h3>${title}</h3>${rows || '<p class="muted" style="margin:6px 0">None yet.</p>'}</section>`;
+  const recCard = (title, rows, more) => `<section class="rec-card"><h3>${title}</h3>${rows || '<p class="muted" style="margin:6px 0">None yet.</p>'}${rows && more ? more : ""}</section>`;
   function leagueRecordBook(H) {
     const R = H.records;
     return `<h2 class="visually-hidden">Record book</h2><div class="rec-grid">
-        ${recCard("Highest scores", R.highScores.map(r => recTeamLine(r, fmt(r.pts))).join(""))}
-        ${recCard("Lowest scores", R.lowScores.map(r => recTeamLine(r, fmt(r.pts))).join(""))}
-        ${recCard("Biggest blowouts", R.blowouts.map(r => recGameLine(r, "+" + r.margin.toFixed(1))).join(""))}
-        ${recCard("Closest games", R.closest.map(r => recGameLine(r, r.margin.toFixed(2))).join(""))}
-        ${recCard("Highest-scoring games", R.shootouts.map(r => recGameLine(r, r.combined.toFixed(1))).join(""))}
-        ${recNew("High-scoring nail-biters (won by 3 or less)", R.nailbiters, r => recGameLine(r, r.combined.toFixed(1)))}
-        ${recNew("Monday night comebacks", R.mondayComebacks, monLine)}
-        ${recCard("Best player games", R.playerGames.map(recPlayerLine).join(""))}
-        ${recCard("Best games on the bench", R.benchGames.map(recPlayerLine).join(""))}
+        ${recCard("Highest scores", R.highScores.map(r => recTeamLine(r, fmt(r.pts))).join(""), rlMore("highScores"))}
+        ${recCard("Lowest scores", R.lowScores.map(r => recTeamLine(r, fmt(r.pts))).join(""), rlMore("lowScores"))}
+        ${recCard("Biggest blowouts", R.blowouts.map(r => recGameLine(r, "+" + r.margin.toFixed(1))).join(""), rlMore("blowouts"))}
+        ${recCard("Closest games", R.closest.map(r => recGameLine(r, r.margin.toFixed(2))).join(""), rlMore("closest"))}
+        ${recCard("Highest-scoring games", R.shootouts.map(r => recGameLine(r, r.combined.toFixed(1))).join(""), rlMore("shootouts"))}
+        ${recNew("High-scoring nail-biters (won by 3 or less)", R.nailbiters, r => recGameLine(r, r.combined.toFixed(1)), rlMore("nailbiters"))}
+        ${recNew("Monday night comebacks", R.mondayComebacks, monLine, rlMore("mondayComebacks"))}
+        ${recCard("Best player games", R.playerGames.map(recPlayerLine).join(""), rlMore("playerGames"))}
+        ${recCard("Best games on the bench", R.benchGames.map(recPlayerLine).join(""), rlMore("benchGames"))}
       </div>`;
+  }
+  // ---- full record lists (History → Record book → "Full list"): every entry in a category, ranked 1st to last.
+  // Built in the browser from the season files, by the same rules as build.py's record_rows (which makes the top-5
+  // cards), and loaded only when someone opens a list.
+  const RL_NAIL = 3; // build.py NAILBITER
+  const RL_DEFS = {
+    highScores: { t: "Highest scores", rows: "scores", v: r => r.pts, desc: 1, noun: "team scores", line: r => recTeamLine(r, fmt(r.pts)) },
+    lowScores: { t: "Lowest scores", rows: "scores", v: r => r.pts, noun: "team scores", line: r => recTeamLine(r, fmt(r.pts)) },
+    blowouts: { t: "Biggest blowouts", rows: "games", v: r => r.margin, desc: 1, noun: "games", keep: r => r.margin > 0, val: r => "+" + r.margin.toFixed(1) },
+    closest: { t: "Closest games", rows: "games", v: r => r.margin, noun: "games", val: r => r.margin.toFixed(2) },
+    shootouts: { t: "Highest-scoring games", rows: "games", v: r => r.combined, desc: 1, noun: "games", val: r => r.combined.toFixed(1) },
+    nailbiters: { t: "High-scoring nail-biters (won by 3 or less)", rows: "games", v: r => r.combined, desc: 1, noun: "games decided by 3 or less", keep: r => r.margin > 0 && r.margin <= RL_NAIL, val: r => r.combined.toFixed(1) },
+    mondayComebacks: { t: "Monday night comebacks", rows: "games", v: r => r.monDeficit, desc: 1, noun: "Monday night comebacks", keep: r => (r.monDeficit || 0) > 0, line: r => monLine(r) },
+    playerGames: { t: "Best player games", rows: "players", v: r => r.pts, desc: 1, noun: "starting-lineup games", line: r => recPlayerLine(r) },
+    benchGames: { t: "Best games on the bench", rows: "bench", v: r => r.pts, desc: 1, noun: "bench games", line: r => recPlayerLine(r) },
+  };
+  const RL = { rows: null, wait: null };
+  function rlLoad() {
+    if (RL.rows) return Promise.resolve(RL.rows);
+    if (RL.wait) return RL.wait;
+    const seasons = IDX.seasons.slice().sort((a, b) => b - a); // newest first, like the build (keeps ties in the same order)
+    RL.wait = Promise.all(seasons.map(loadSeason)).then(all => {
+      const scores = [], games = [], players = [], bench = [];
+      all.forEach(data => {
+        const tm = {};
+        data.teams.forEach(t => { tm[t.id] = t; });
+        const ref = id => ({ team: (tm[id] || {}).name || "", owners: (tm[id] || {}).owners || [], logo: (tm[id] || {}).logo || "" });
+        data.weeks.forEach(w => {
+          if (!w.final) return;
+          w.games.forEach(g => {
+            if (!g.sides || g.sides.length !== 2) return;
+            const [a, b] = g.sides;
+            if (a.pts <= 0 || b.pts <= 0) return;
+            const where = { season: data.league.season, week: w.week, playoff: g.tier === "WINNERS_BRACKET", game: g.id };
+            [a, b].forEach(s => {
+              scores.push(Object.assign({}, where, { pts: s.pts, teamId: s.team }, ref(s.team)));
+              (s.lineup || []).forEach(p => {
+                const row = Object.assign({}, where, { name: p.name, pos: p.pos, pts: p.pts, pid: p.id, teamId: s.team }, ref(s.team));
+                if (p.slot !== "BE" && p.slot !== "IR") players.push(row); else if (p.slot !== "IR") bench.push(row);
+              });
+            });
+            const [win, lose] = [a, b].sort((x, y) => y.pts - x.pts);
+            const row = Object.assign({}, where, { teamId: win.team, winner: ref(win.team), loser: ref(lose.team), winPts: win.pts, losePts: lose.pts,
+              margin: Math.round((win.pts - lose.pts) * 100) / 100, combined: Math.round((win.pts + lose.pts) * 100) / 100, loserId: lose.team });
+            if (win.mon && lose.mon && win.pts > lose.pts) { row.monDeficit = Math.round((lose.mon[0] - win.mon[0]) * 100) / 100; row.monWin = win.mon; row.monLose = lose.mon; }
+            games.push(row);
+          });
+        });
+      });
+      RL.rows = { scores, games, players, bench };
+      return RL.rows;
+    });
+    RL.wait.catch(() => { RL.wait = null; });
+    return RL.wait;
+  }
+  // a category's whole list, sorted, with each entry's all-time rank (ties share a rank)
+  function rlRanked(key) {
+    const d = RL_DEFS[key], list = RL.rows[d.rows].filter(d.keep || (() => true)).sort((a, b) => (d.desc ? d.v(b) - d.v(a) : d.v(a) - d.v(b)));
+    list.forEach((r, i) => { r._rk = i && d.v(list[i - 1]) === d.v(r) ? list[i - 1]._rk : i + 1; });
+    list.forEach((r, i) => { r._tie = (i && list[i - 1]._rk === r._rk) || (list[i + 1] && d.v(list[i + 1]) === d.v(r)); });
+    return list;
+  }
+  const rlMore = (key, extra) => `<a class="rec-more" href="${href("history", Object.assign({ list: key }, extra || {}), "records")}">Full list, 1st to last <span aria-hidden="true">›</span></a>`;
+  const rlRankTxt = (rk, tie) => (tie ? "T-" : "") + rk;
+  function recordListPage(H) {
+    const key = state.params.get("list"), d = RL_DEFS[key], P = state.params;
+    const members = H.members.slice().sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name));
+    const m = members.some(x => x.id === P.get("member")) ? P.get("member") : "";
+    const isP = d.rows === "players" || d.rows === "bench", isG = d.rows === "games";
+    const opt = (v, label, cur) => `<option value="${esc(v)}"${String(v) === String(cur) ? " selected" : ""}>${esc(label)}</option>`;
+    const back = href("history", m ? { member: m } : {}, "records");
+    const what = { scores: "Every team score", games: "Every game", players: "Every game a player started for a league team", bench: "Every game a player sat on a league bench" }[d.rows];
+    const extra = key === "nailbiters" ? " decided by 3 points or less (ties left out)" : key === "mondayComebacks" ? " won by a team that was behind going into Monday night" : "";
+    return `<div class="rl" data-rl="${esc(key)}">
+      <a class="back-link rl-back" href="${back}">← Record book</a>
+      <h2 class="rl-h">${esc(d.t)}</h2>
+      <p class="sub rl-sub">${what}${extra}, all seasons, playoffs included, ranked 1st to last. Tap one for the box score.</p>
+      <div class="rl-filters">
+        <label class="field">Season <select data-rl-f="yr">${opt("", "All seasons", P.get("yr") || "")}${IDX.seasons.slice().sort((a, b) => b - a).map(y => opt(y, y, P.get("yr") || "")).join("")}</select></label>
+        <label class="field">Manager <select data-rl-f="member">${opt("", "Everyone", m)}${members.map(x => opt(x.id, x.name + (x.active ? "" : " (former)"), m)).join("")}</select></label>
+        <label class="field">Games <select data-rl-f="in">${opt("", "All games", P.get("in") || "")}${opt("reg", "Regular season", P.get("in") || "")}${opt("po", "Playoffs", P.get("in") || "")}</select></label>
+        ${isG ? `<label class="field rl-res"${m ? "" : " hidden"}>Result <select data-rl-f="res">${opt("", "Wins and losses", P.get("res") || "")}${opt("w", "Wins", P.get("res") || "")}${opt("l", "Losses", P.get("res") || "")}</select></label>` : ""}
+        ${isP ? `<label class="field">Position <select data-rl-f="pos">${opt("", "All positions", P.get("pos") || "")}${["QB", "RB", "WR", "TE", "K", "D/ST"].map(x => opt(x, x, P.get("pos") || "")).join("")}</select></label>
+        <label class="field rl-q">Player <input type="search" data-rl-f="q" placeholder="Search a name" value="${esc(P.get("q") || "")}" autocomplete="off"></label>` : ""}
+      </div>
+      <div class="rl-body" aria-live="polite">${skel("Loading every season…", "list", 8)}</div>
+    </div>`;
+  }
+  function fillRecordList(box) {
+    if (!box) return;
+    const key = box.dataset.rl, d = RL_DEFS[key];
+    const body = box.querySelector(".rl-body");
+    rlLoad().then(() => {
+      if (!box.isConnected) return;
+      const all = rlRanked(key);
+      const draw = () => {
+        const P = state.params, m = P.get("member") || "", yr = Number(P.get("yr")) || 0, inn = P.get("in") || "", pos = P.get("pos") || "";
+        const res = m ? P.get("res") || "" : "", q = (P.get("q") || "").trim().toLowerCase(), rev = P.get("ord") === "rev";
+        const own = r => (r.owners || (r.winner ? r.winner.owners.concat(r.loser.owners) : [])).includes(m);
+        const won = r => r.winner && r.winner.owners.includes(m) && r.margin > 0;
+        let list = all.filter(r => (!yr || r.season === yr) && (!inn || (inn === "po") === !!r.playoff) && (!pos || r.pos === pos)
+          && (!q || String(r.name || "").toLowerCase().includes(q)) && (!m || own(r)) && (!res || (res === "w" ? won(r) : r.winner && r.loser.owners.includes(m) && r.margin > 0)));
+        const filtered = list.length !== all.length;
+        // rank within what's shown (ties share a rank); the all-time rank rides along when a filter is on
+        const v = d.v, rk = [];
+        list.forEach((r, i) => { rk[i] = i && v(list[i - 1]) === v(r) ? rk[i - 1] : i + 1; });
+        const tie = i => (i && rk[i - 1] === rk[i]) || (i + 1 < list.length && rk[i + 1] === rk[i]);
+        let idx = list.map((_, i) => i);
+        if (rev) idx.reverse();
+        const n = Math.max(50, Number(P.get("n")) || 50), shown = idx.slice(0, n);
+        const me = ME.member;
+        const row = i => {
+          const r = list[i];
+          let html;
+          if (d.rows === "games" && !d.line) {
+            const mine = m && r.loser.owners.includes(m) ? { teamId: r.loserId } : {};
+            html = recGameLine(Object.assign({}, r, mine), (m ? (won(r) ? "W " : r.margin > 0 ? "L " : "T ") : "") + d.val(r));
+          } else html = d.line(r);
+          const isMe = me && (r.owners || (r.winner ? r.winner.owners.concat(r.loser.owners) : [])).includes(me);
+          const rankCell = `<span class="rl-rank"><b>${rlRankTxt(rk[i], tie(i))}</b>${filtered ? `<small>all-time ${rlRankTxt(r._rk, r._tie)}</small>` : ""}</span>`;
+          return html.replace(/^<div class="rec">/, `<div class="rec ranked${isMe ? " mine" : ""}">${rankCell}`);
+        };
+        const count = filtered ? `<b>${list.length.toLocaleString()}</b> of ${all.length.toLocaleString()} ${d.noun}` : `<b>${all.length.toLocaleString()}</b> ${d.noun}`;
+        const left = list.length - shown.length;
+        body.innerHTML = `<div class="rl-top"><span class="rl-count">${count}</span>${list.length > 1 ? `<button type="button" class="more-btn" data-rl-ord>${rev ? "Show 1st first" : "Show last first"}</button>` : ""}</div>
+          ${list.length ? `<div class="rl-list">${shown.map(row).join("")}</div>` : '<div class="empty">Nothing matches these filters.</div>'}
+          ${left > 0 ? `<div class="rl-foot"><span class="muted">Showing ${shown.length.toLocaleString()} of ${list.length.toLocaleString()}</span><button type="button" class="more-btn" data-rl-more="50">Show 50 more</button>${left > 50 ? `<button type="button" class="more-btn" data-rl-more="${left > 500 ? 500 : left}">${left > 500 ? "Show 500 more" : `Show all ${list.length.toLocaleString()}`}</button>` : ""}</div>` : ""}`;
+      };
+      const setP = (k, v) => {
+        const p = new URLSearchParams(state.params);
+        if (v) p.set(k, v); else p.delete(k);
+        if (k !== "n") p.delete("n");
+        state.params = p;
+        history.replaceState(null, "", "#/history/records?" + p.toString());
+      };
+      box.addEventListener("change", e => {
+        const f = e.target.dataset && e.target.dataset.rlF;
+        if (!f || f === "q") return;
+        setP(f, e.target.value);
+        if (f === "member") { const rs = box.querySelector(".rl-res"); if (rs) { rs.hidden = !e.target.value; if (!e.target.value) { rs.querySelector("select").value = ""; setP("res", ""); } } }
+        draw();
+      });
+      let t = 0;
+      box.addEventListener("input", e => { if (e.target.dataset.rlF !== "q") return; clearTimeout(t); t = setTimeout(() => { setP("q", e.target.value.trim()); draw(); }, 160); });
+      box.addEventListener("click", e => {
+        const more = e.target.closest("[data-rl-more]"), ord = e.target.closest("[data-rl-ord]");
+        if (more) { setP("n", String((Math.max(50, Number(state.params.get("n")) || 50)) + Number(more.dataset.rlMore))); draw(); }
+        if (ord) { setP("ord", state.params.get("ord") === "rev" ? "" : "rev"); draw(); }
+      });
+      draw();
+    }).catch(() => { body.innerHTML = '<div class="empty">Couldn\'t load every season. Try reloading.</div>'; });
   }
   // History → Champions & standings: every manager's luck across every season
   function careerLuckSection(H) {
@@ -5399,16 +5551,16 @@
     const closeLine = r => recGameLine(Object.assign({}, r, (r.loser.owners || []).includes(m) ? { teamId: r.loserId } : {}), ((r.winner.owners || []).includes(m) ? "W " : "L ") + r.margin.toFixed(2));
     const streakLine = r => `<div class="rec"><span class="rec-v">${r.len}</span><span class="rec-who">${logoImg(r.logo, r.team)}<span><b>${esc(r.team)}</b><span class="team-mgr">${r.len} straight wins · weeks ${r.from}–${r.to}</span></span></span><span class="when"><span>${r.season}</span></span></div>`;
     return `<div class="rec-grid">
-        ${recCard("Highest scores", R.highScores.map(r => recTeamLine(r, fmt(r.pts))).join(""))}
-        ${recCard("Lowest scores", R.lowScores.map(r => recTeamLine(r, fmt(r.pts))).join(""))}
-        ${recCard("Biggest wins", R.bigWins.map(r => recGameLine(r, "+" + r.margin.toFixed(1))).join(""))}
-        ${recCard("Worst losses", R.worstLosses.map(lossLine).join(""))}
-        ${recCard("Closest games", R.closest.map(closeLine).join(""))}
-        ${recNew("High-scoring nail-biters (by 3 or less)", R.nailbiters, r => recGameLine(Object.assign({}, r, (r.loser.owners || []).includes(m) ? { teamId: r.loserId } : {}), ((r.winner.owners || []).includes(m) ? "W " : "L ") + r.combined.toFixed(1)))}
-        ${recNew("Your Monday night comebacks", R.mondayComebacks, monLine)}
+        ${recCard("Highest scores", R.highScores.map(r => recTeamLine(r, fmt(r.pts))).join(""), rlMore("highScores", { member: m }))}
+        ${recCard("Lowest scores", R.lowScores.map(r => recTeamLine(r, fmt(r.pts))).join(""), rlMore("lowScores", { member: m }))}
+        ${recCard("Biggest wins", R.bigWins.map(r => recGameLine(r, "+" + r.margin.toFixed(1))).join(""), rlMore("blowouts", { member: m, res: "w" }))}
+        ${recCard("Worst losses", R.worstLosses.map(lossLine).join(""), rlMore("blowouts", { member: m, res: "l" }))}
+        ${recCard("Closest games", R.closest.map(closeLine).join(""), rlMore("closest", { member: m }))}
+        ${recNew("High-scoring nail-biters (by 3 or less)", R.nailbiters, r => recGameLine(Object.assign({}, r, (r.loser.owners || []).includes(m) ? { teamId: r.loserId } : {}), ((r.winner.owners || []).includes(m) ? "W " : "L ") + r.combined.toFixed(1)), rlMore("nailbiters", { member: m }))}
+        ${recNew("Your Monday night comebacks", R.mondayComebacks, monLine, rlMore("mondayComebacks", { member: m, res: "w" }))}
         ${recCard("Longest win streaks", R.streaks.map(streakLine).join(""))}
-        ${recCard("Best player games", R.playerGames.map(recPlayerLine).join(""))}
-        ${recCard("Best games on the bench", R.benchGames.map(recPlayerLine).join(""))}
+        ${recCard("Best player games", R.playerGames.map(recPlayerLine).join(""), rlMore("playerGames", { member: m }))}
+        ${recCard("Best games on the bench", R.benchGames.map(recPlayerLine).join(""), rlMore("benchGames", { member: m }))}
         ${recCard("Nemesis players", (R.nemesis || []).map(nemesisLine).join(""))}
       </div>`;
   }
@@ -5982,6 +6134,9 @@
   // Every feature added to the site, grouped by the day it went live (newest first). Add new features at the top.
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
+    ["2026-12-09", [
+      ["Full record lists", "History → Record book", "Every record now has a full list, ranked 1st to last: every team score, every game, every player's starting-lineup and bench games since 2023, not just the top five. Filter by season, manager, regular season or playoffs, and for players by position or name. Ties share a rank, \"Show last first\" flips the order, and your own entries are highlighted. From a manager's record book, the list opens already filtered to that manager.", "#/history/records?list=highScores"],
+    ]],
     ["2026-12-08", [
       ["Record watch", "Matchups, while games are on", "When a team, player or matchup breaks a league record or gets close (highest or lowest score, best player game, highest-scoring matchup, biggest blowout), it shows on Matchups and in the live score bar. Turn on \"League record broken\" in Alerts to get a notification.", "#/matchups"],
       ["Career cards", "History → Player history, and Career card › on any player card", "Every week of a player's career since 2018, one season at a time: whether he started, sat on a league bench, was a free agent or on waivers, or played before the league began, with his NFL opponent, stat line and points in this league's scoring. Step through every week with the arrows or a swipe. Also: his best league week, playoff points, the one that got away, and what he scored for (and against) each manager. Search now finds any fantasy-relevant player since 2018, not just league players.", "#/history/players"],
