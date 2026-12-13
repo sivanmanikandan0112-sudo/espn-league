@@ -22,6 +22,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  actions: read   # publish_pages.py looks up this run's site artifact
 
 concurrency:
   group: pages
@@ -145,11 +146,15 @@ jobs:
           CONFIRM_RETRY: 1
         run: python3 confirm_live.py
 
+      # Publishing the same commit again can be answered "success" without changing anything (Dec 13), so the second
+      # try goes through the Pages API under a version name of its own (commit-run-attempt-time).
       - id: redeploy
-        name: Publish again (the first publish didn't show up)
+        name: Publish again under a new version name (the first publish didn't show up)
         if: steps.confirm.outcome == 'failure'
         continue-on-error: true   # even if this errors, the check below still sees whether either publish landed
-        uses: actions/deploy-pages@v4
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 publish_pages.py
 
       - name: Confirm the new version is live after publishing again
         if: steps.confirm.outcome == 'failure'
