@@ -22,7 +22,6 @@ permissions:
   contents: read
   pages: write
   id-token: write
-  actions: read   # publish_pages.py looks up this run's site artifact
 
 concurrency:
   group: pages
@@ -134,27 +133,25 @@ jobs:
 
       # GitHub can report a publish as done while still serving the old copy (Dec 5: an hour stuck on 18:30 data;
       # Dec 6: 9 of the game-day publishes never showed up, though the next one always did). Read the live status
-      # file until it shows this build; normally it does at once. If it hasn't after 2 minutes, publish the same build
-      # again and wait up to 4 more; only then fail the run, so the worker's watchdog alerts the admins once two runs
+      # file until it shows this build; normally it does at once. If it hasn't after 10 minutes, publish the same build
+      # again and wait up to 4 more. Not sooner: a new publish cancels one still in progress, and on Dec 13 Pages took
+      # 6-9 minutes per publish, so republishing after 2 minutes (and the next run publishing after 6) meant none
+      # finished for half an hour. Only then fail the run, so the watchdog alerts the admins once two runs
       # in a row fail. Runs can't overlap (concurrency above), so nothing newer can be live yet.
       - id: confirm
         name: Confirm the new version is live
         continue-on-error: true
         env:
           PAGE_URL: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
-          CONFIRM_LIMIT: 120
+          CONFIRM_LIMIT: 600
           CONFIRM_RETRY: 1
         run: python3 confirm_live.py
 
-      # Publishing the same commit again can be answered "success" without changing anything (Dec 13), so the second
-      # try goes through the Pages API under a version name of its own (commit-run-attempt-time).
       - id: redeploy
-        name: Publish again under a new version name (the first publish didn't show up)
+        name: Publish again (the first publish didn't show up)
         if: steps.confirm.outcome == 'failure'
         continue-on-error: true   # even if this errors, the check below still sees whether either publish landed
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 publish_pages.py
+        uses: actions/deploy-pages@v4
 
       - name: Confirm the new version is live after publishing again
         if: steps.confirm.outcome == 'failure'
