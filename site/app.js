@@ -1673,13 +1673,16 @@
 
 
   // ---------------------------------------------------------------- playoff bracket
+  // The regular season is done: its last week is final (or the playoffs have begun). From then on the Playoffs tab is
+  // just the bracket and the consolation games, since odds, scenarios and seed races are settled.
+  const regDone = () => L.over || D.weeks.some(w => w.week >= L.regularSeasonWeeks && w.final);
   function bracketModel() {
     const rs = L.regularSeasonWeeks, R = L.playoffRounds, n = L.playoffTeams;
     const size = 2 ** R, byes = Math.max(0, size - n);
     const wb = w => (D.weeks.find(x => x.week === w) || { games: [] }).games.filter(g => g.tier === "WINNERS_BRACKET");
     const started = wb(rs + 1).length > 0;
     const seed = {};
-    if (started || L.over) D.teams.forEach(t => { if (t.seed && t.seed <= n) seed[t.id] = t.seed; });
+    if (started || regDone()) D.teams.forEach(t => { if (t.seed && t.seed <= n) seed[t.id] = t.seed; });
     else D.teams.slice().sort((a, b) => a.standing - b.standing).slice(0, n).forEach((t, i) => { seed[t.id] = i + 1; });
     const byId = Object.fromEntries(Object.entries(seed).map(([tid, sd]) => [sd, Number(tid)]));
     const roundName = r => (R - r === 0 ? "Championship" : R - r === 1 ? "Semifinals" : R - r === 2 ? "Quarterfinals" : "Round " + r);
@@ -1713,7 +1716,7 @@
       matches.sort((a, b) => Math.min(...a.entries.map(e => e.seed || 99), 99) - Math.min(...b.entries.map(e => e.seed || 99), 99));
       rounds.push({ r, week, name: roundName(r), matches, live: wk && !wk.final && games.length > 0 });
     }
-    return { rounds, champion, started, projected: !started && !L.over, byes, size };
+    return { rounds, champion, started, projected: !started && !regDone(), byes, size };
   }
 
   function renderBracket() {
@@ -1727,7 +1730,7 @@
     const matchBox = m => {
       if (m.tbd) return `<div class="bm tbd"><div class="bm-row"><span class="bm-name muted">TBD</span></div><div class="bm-row"><span class="bm-name muted">TBD</span></div></div>`;
       if (m.bye) return `<div class="bm bye">${teamLine(m.entries[0], m)}<div class="bm-foot">First-round bye</div></div>`;
-      const link = m.game != null ? `<a class="bm-foot" href="${href("matchups", { week: m.week, game: m.game })}">${m.live ? "Live · box score →" : "Box score →"}</a>` : `<div class="bm-foot">${M.projected ? "If the season ended today" : ""}</div>`;
+      const link = m.game != null ? `<a class="bm-foot" href="${href("matchups", { week: m.week, game: m.game })}">${m.live ? "Live · box score →" : "Box score →"}</a>` : `<div class="bm-foot">${M.projected ? "If the season ended today" : m.projected ? `Week ${m.week || L.regularSeasonWeeks + 1}` : ""}</div>`;
       return `<div class="bm${m.live ? " live" : ""}">${m.entries.map(e => teamLine(e, m)).join("")}${link}</div>`;
     };
     const cols = M.rounds.map(r => `<div class="b-round"><div class="b-head"><span class="kicker">${r.name}</span><span class="b-week">Week ${r.week}${r.live ? ' · <b class="neg">live</b>' : ""}</span></div><div class="b-matches">${r.matches.map(matchBox).join("")}</div></div>`).join("");
@@ -1737,9 +1740,77 @@
       : `<div class="bm tbd champ-box"><div class="champ-team muted">TBD</div></div>`}</div></div>`;
     const sub = M.projected
       ? `If the season ended today. Top ${L.playoffTeams} make it${M.byes ? `; top ${M.byes} get a first-round bye` : ""}, reseeded each round so the best seed left plays the worst. Percentages are each team's playoff odds.`
-      : L.over ? `How the ${L.season} playoffs played out.` : "The playoffs are underway. Live scores update with every refresh.";
+      : L.over ? `How the ${L.season} playoffs played out.` : M.started ? "The playoffs are underway. Live scores update with every refresh."
+      : `The regular season is over and the seeds are set. Top ${L.playoffTeams} made it${M.byes ? `; the top ${M.byes} have a first-round bye` : ""}, reseeded each round so the best seed left plays the worst.`;
     main.innerHTML = `${playoffsHead("bracket", sub, M.started || L.over ? `<button type="button" class="share-btn" data-share="bracket">${SHARE_ICON}Share</button>` : "")}
-      <div class="bracket">${cols}${champCol}</div>`;
+      <div class="bracket">${cols}${champCol}</div>${consolationHtml(matchBox)}`;
+  }
+
+  // The rest of the playoff weeks: teams knocked out of the bracket play for 3rd-6th, and the teams that missed the
+  // playoffs play a consolation ladder for the places below. ESPN lists each week's games in place order, so in the
+  // last week the first game of each group decides the best place left (3rd, then 5th; 7th, 9th, 11th), held for
+  // every season since 2023. Weeks ESPN hasn't scheduled yet: the ladder's first week is the non-playoff teams by seed
+  // (7 v 8, 9 v 10, 11 v 12); later weeks pair by results, so they wait.
+  function consolationModel() {
+    const rs = L.regularSeasonWeeks, n = L.playoffTeams, size = D.teams.length, last = L.finalWeek;
+    const seedOf = id => (teamById[id] || {}).seed;
+    const tiers = { WINNERS_CONSOLATION_LADDER: "w", LOSERS_CONSOLATION_LADDER: "l" };
+    const groups = { w: { first: 3, weeks: [] }, l: { first: n + 1, weeks: [] } };
+    for (let week = rs + 1; week <= last; week++) {
+      const wk = D.weeks.find(x => x.week === week);
+      const games = { w: [], l: [] };
+      if (wk) {
+        wk.games.forEach(g => {
+          const k = tiers[g.tier];
+          if (!k || g.sides.length !== 2) return;
+          const win = g.winner === "HOME" ? 0 : g.winner === "AWAY" ? 1 : -1;
+          games[k].push({ game: g.id, week, live: !wk.final, entries: g.sides.map((sd, i) => ({ team: sd.team, seed: seedOf(sd.team), pts: sd.pts, won: win === i, lost: win !== -1 && win !== i })) });
+        });
+      } else {
+        (D.upcoming || []).filter(u => u.week === week && tiers[u.tier] && u.teams.every(Boolean)).forEach(u =>
+          games[tiers[u.tier]].push({ week, projected: true, entries: u.teams.map(id => ({ team: id, seed: seedOf(id) })) }));
+        if (week === rs + 1 && !games.l.length && regDone()) {
+          const out = D.teams.filter(t => t.seed > n).sort((a, b) => a.seed - b.seed);
+          for (let i = 0; i + 1 < out.length; i += 2) games.l.push({ week, projected: true, entries: [out[i], out[i + 1]].map(t => ({ team: t.id, seed: t.seed })) });
+        }
+      }
+      ["w", "l"].forEach(k => { if (games[k].length) groups[k].weeks.push({ week, games: games[k], live: wk && !wk.final && wk.games.length > 0 }); });
+    }
+    // what the last week decides
+    ["w", "l"].forEach(k => {
+      const g = groups[k], fin = g.weeks.find(x => x.week === last);
+      if (!fin) return;
+      let p = g.first;
+      fin.games.forEach(m => {
+        const ranks = m.entries.map(e => (teamById[e.team] || {}).finalRank).filter(Boolean);
+        m.place = L.over && ranks.length ? Math.min(...ranks) : p;
+        m.lastPlace = m.place + 1 === size;
+        p += 2;
+      });
+    });
+    return { groups, n, size, rs, last };
+  }
+  function consolationHtml(matchBox) {
+    if (!regDone()) return "";
+    const C = consolationModel(), { groups, n, size, rs, last } = C;
+    const placeLabel = m => m.place == null ? "" : `<div class="cons-place">${m.lastPlace ? `Last-place game <span>(loser finishes ${ordinal(size)})</span>` : `For ${ordinal(m.place)} place`}</div>`;
+    const cols = g => g.weeks.map(w => `<div class="b-round"><div class="b-head"><span class="kicker">${w.week === last ? "Final week" : "Round " + (w.week - g.weeks[0].week + 1)}</span><span class="b-week">Week ${w.week}${w.live ? ' · <b class="neg">live</b>' : ""}</span></div>
+      <div class="b-matches">${w.games.map(m => `<div class="cons-game">${placeLabel(m)}${matchBox(m)}</div>`).join("")}</div></div>`).join("");
+    const pending = g => g.weeks.length && g.weeks[g.weeks.length - 1].week < last
+      ? `<div class="b-round"><div class="b-head"><span class="kicker">Week ${g.weeks[g.weeks.length - 1].week + 1}${g.weeks[g.weeks.length - 1].week + 1 < last ? `–${last}` : ""}</span></div><div class="b-matches"><div class="bm tbd cons-wait"><span class="muted">Set by ESPN after week ${g.weeks[g.weeks.length - 1].week}'s results</span></div></div></div>` : "";
+    const sect = (title, line, g, empty) => `<section class="cons"><h2 class="cons-h">${title}</h2><p class="sub">${line}</p>
+      ${g.weeks.length ? `<div class="bracket cons-grid">${cols(g)}${pending(g)}</div>` : `<p class="note">${empty}</p>`}</section>`;
+    const lose = size - n;
+    let html = "";
+    if (n > 2) html += sect(`Places 3–${n}`, `Teams knocked out of the bracket keep playing for a final place: the semifinal losers play for 3rd${n > 4 ? ", the first-round losers for 5th" : ""}.`,
+      groups.w, `Starts in week ${rs + 2}, once the first round has losers.`);
+    if (lose > 1) html += sect(`Consolation ladder: places ${n + 1}–${size}`, `The ${lose} teams that missed the playoffs play every week of the playoffs too. The last week decides ${ordinal(n + 1)} through ${ordinal(size)}, and its last game decides who finishes last.`,
+      groups.l, "ESPN hasn't scheduled the consolation games yet.");
+    if (L.over) {
+      const fin = D.teams.filter(t => t.finalRank).sort((a, b) => a.finalRank - b.finalRank);
+      if (fin.length) html += `<section class="cons"><h2 class="cons-h">Final places</h2><ol class="cons-final">${fin.map(t => `<li><span class="cons-rank">${ordinal(t.finalRank)}</span>${logo(t)}<span class="bm-name">${esc(t.name)}</span><span class="muted">${t.seed ? ordinal(t.seed) + " seed" : ""}</span></li>`).join("")}</ol></section>`;
+    }
+    return html;
   }
 
 
@@ -3765,6 +3836,7 @@
   // race, playoff and title odds, seed odds, the scenario builder, and the bracket. Opens on the picture during the
   // regular season and on the bracket once the playoffs start (or for a finished season).
   function playoffTabs() {
+    if (regDone()) return [["bracket", "Bracket"]];
     const hasOdds = D.teams.some(t => t.odds);
     return [
       ["picture", "Picture", !!(clinchSection() || tieRaceSection())],
@@ -3777,12 +3849,13 @@
   function playoffsHead(sub, text, extra) {
     const line = text != null ? text : L.over ? `How the ${L.season} playoffs played out.`
       : `Top ${L.playoffTeams} make it${L.playoffTeams < 2 ** L.playoffRounds ? `, top ${2 ** L.playoffRounds - L.playoffTeams} get a first-round bye` : ""}. Ties in the standings go to total points.`;
-    return `<div class="section-head"><div><h1>Playoffs</h1><p class="sub">${line}</p></div>${extra || ""}</div>${subnav("playoffs", playoffTabs(), sub)}`;
+    const tabs = playoffTabs();
+    return `<div class="section-head"><div><h1>Playoffs</h1><p class="sub">${line}</p></div>${extra || ""}</div>${tabs.length > 1 ? subnav("playoffs", tabs, sub) : ""}`;
   }
   function renderPlayoffs() {
     const tabs = playoffTabs();
     const started = bracketModel().started;
-    const first = L.over || started ? "bracket" : tabs[0][0];
+    const first = regDone() || started ? "bracket" : tabs[0][0];
     const sub = tabs.some(([k]) => k === state.sub) ? state.sub : first;
     if (sub === "bracket") renderBracket();
     else {
@@ -6134,6 +6207,9 @@
   // Every feature added to the site, grouped by the day it went live (newest first). Add new features at the top.
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
+    ["2026-12-13", [
+      ["Playoff bracket and consolation games", "Playoffs", "Once the regular season is over, the Playoffs tab is just the bracket: the championship bracket, then the games for 3rd through 6th and the consolation ladder for everyone who missed the playoffs, with the last week's games labeled by the place they decide (including the last-place game). After the season, the final places for all 12 teams.", "#/playoffs"],
+    ]],
     ["2026-12-09", [
       ["Full record lists", "History → Record book", "Every record now has a full list, ranked 1st to last: every team score, every game, every player's starting-lineup and bench games since 2023, not just the top five. Filter by season, manager, regular season or playoffs, and for players by position or name. Ties share a rank, \"Show last first\" flips the order, and your own entries are highlighted. From a manager's record book, the list opens already filtered to that manager.", "#/history/records?list=highScores"],
     ]],

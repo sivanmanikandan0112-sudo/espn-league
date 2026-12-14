@@ -2456,3 +2456,17 @@ body.cc-open { overflow: hidden; }
 }
 .rl-top .more-btn, .rl-foot .more-btn { display: inline-block; margin: 0; }
 .rl-filters [hidden] { display: none; }
+
+/* Playoffs → Bracket: places 3-6 and the consolation ladder under the bracket */
+.cons { margin-top: 28px; }
+.cons-h { margin: 0 0 2px; font-size: 18px; }
+.cons > .sub { margin: 0 0 12px; }
+.cons-grid .b-matches { justify-content: flex-start; }
+.cons-game { display: flex; flex-direction: column; gap: 4px; }
+.cons-place { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--accent-text, var(--accent)); }
+.cons-place span { text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--muted); }
+.cons-wait { padding: 14px; font-size: 13px; text-align: center; }
+.cons-final { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px; }
+.cons-final li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.cons-final .bm-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cons-rank { width: 34px; font-weight: 800; }

@@ -946,7 +946,8 @@ def build_season(season, is_current, names):
         "nflGames": add_game_conditions(add_real_links(nfl_games(season, current_week), season, {r["name"] for t in teams.values() for r in t["roster"]}), season)
                     if is_current and not over else [],
         # future matchups already on ESPN's schedule (regular season, plus playoff games once they're set)
-        "upcoming": [{"week": m["matchupPeriodId"], "teams": [m.get("home", {}).get("teamId"), m.get("away", {}).get("teamId")]}
+        "upcoming": [{"week": m["matchupPeriodId"], "teams": [m.get("home", {}).get("teamId"), m.get("away", {}).get("teamId")],
+                      "tier": m.get("playoffTierType")}
                      for m in main.get("schedule", []) if not over and m["matchupPeriodId"] > current_week],
         "_stats": player_stats,
     }
