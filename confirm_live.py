@@ -16,6 +16,8 @@ import urllib.request
 LIMIT = int(os.environ.get("CONFIRM_LIMIT", 300))  # seconds
 EVERY = int(os.environ.get("CONFIRM_EVERY", 15))
 RETRY = bool(os.environ.get("CONFIRM_RETRY"))
+SOFT = bool(os.environ.get("CONFIRM_SOFT"))  # the last check: warn, don't fail (the watchdog alerts on stale data)
+LEVEL = "warning" if SOFT else "error"
 
 
 def main():
@@ -44,12 +46,12 @@ def main():
         print("::warning::The live site didn't show this build after %s (it serves data from %s; this build: %s). "
               "Publishing it again." % (mins, live or "unreadable", built))
     elif live is None:
-        print("::error::GitHub says the publish worked, but the live site couldn't be read for %s." % mins)
+        print("::%s::GitHub says the publish worked, but the live site couldn't be read for %s." % (LEVEL, mins))
     else:
-        print("::error::GitHub says the publish worked, but after %s the live site still serves data from %s "
-              "(this build: %s), even after publishing it twice. If the next refresh fails too, the admins get an "
-              "alert." % (mins, live, built))
-    return 1
+        print("::%s::GitHub says the publish worked, but after %s the live site still serves data from %s "
+              "(this build: %s), even after publishing it twice.%s" % (LEVEL, mins, live, built,
+              " The next refresh publishes again; if the data goes stale, the watchdog alerts the admins." if SOFT else ""))
+    return 0 if SOFT else 1
 
 
 if __name__ == "__main__":
