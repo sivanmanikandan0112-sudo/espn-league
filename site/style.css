@@ -2470,3 +2470,16 @@ body.cc-open { overflow: hidden; }
 .cons-final li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 .cons-final .bm-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cons-rank { width: 34px; font-weight: 800; }
+
+/* title and toilet bowl odds (Playoffs → Bracket, once the seeds are set) */
+.po-odds .table-wrap { margin-top: 10px; }
+.po-grid { margin-top: 14px; }
+.po-grid > summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
+.po-grid .note { margin: 4px 0 10px; }
+/* the numbers stay in ink: white on the accent is only about 3:1. In dark mode the shading tops out at 65% of the
+   accent, the most that still keeps light text at 4.5:1 */
+.po-grid .sg-c { color: var(--ink); font-weight: 600; }
+.po-grid .sg-c[style] { background: color-mix(in srgb, var(--accent) var(--a), transparent); }
+:root[data-theme="dark"] .po-grid .sg-c[style] { background: color-mix(in srgb, var(--accent) var(--ad), transparent); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .po-grid .sg-c[style] { background: color-mix(in srgb, var(--accent) var(--ad), transparent); } }
+.pbar-fill.last { background: var(--hot); }

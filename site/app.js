@@ -305,6 +305,7 @@
         Head-to-head counts regular-season and championship-bracket games; consolation games are left out.</p>`;
     }
     if (state.tab === "playoffs") {
+      if (regDone()) return `<p>Title and toilet bowl odds come from 10,000 simulations of the playoff and consolation games left, paired the way ESPN pairs them. Games already played count as they ended, games under way use ESPN's live win probabilities, and the rest use each team's regular-season scoring, pulled halfway to the league average and blended with ESPN's projection for a week that hasn't started. A tied playoff game goes to the better seed.</p>`;
       return `<p>Playoff, bye and title odds, seed odds and the tiebreaker race come from 10,000 simulated finishes of the rest of the regular season and the bracket; this week's games use ESPN's live win probabilities. Clinched and eliminated are exact, worked out from every possible result left. Ties in the standings go to total points.</p>`;
     }
     if (state.tab === "insights") {
@@ -718,7 +719,9 @@
       first = `<div class="leader"><span class="kicker">Power leader</span><span class="crown">01</span><span><div class="mini-team">${logo(pl)}${esc(pl.name)}</div><div class="val">${pl.power.toLocaleString()} projected lineup pts</div></span></div>`;
     }
     let oddsLead = "";
-    if (D.teams.some(t => t.odds)) {
+    const po = poFav();
+    if (po) oddsLead = `<div class="leader"><span class="kicker">Title favorite</span><span class="crown">01</span><span><div class="mini-team">${logo(po.t)}${esc(po.t.name)}</div><div class="val">${pct(po.v)} to win it all · <a href="${href("playoffs", {}, "bracket")}">all odds</a></div></span></div>`;
+    else if (D.teams.some(t => t.odds)) {
       const fav = D.teams.slice().sort((a, b) => b.odds.titlePct - a.odds.titlePct)[0];
       oddsLead = `<div class="leader"><span class="kicker">Title favorite</span><span class="crown">01</span><span><div class="mini-team">${logo(fav)}${esc(fav.name)}</div><div class="val">${pct(fav.odds.titlePct)} to win it all · <a href="${href("playoffs", {}, "odds")}">all odds</a></div></span></div>`;
     }
@@ -851,7 +854,9 @@
       const pl = D.teams.slice().sort((a, b) => a.powerRank - b.powerRank)[0];
       items.push(tile("Power leader", pl.power.toLocaleString(), esc(pl.name), href("standings")));
     }
-    if (D.teams.some(t => t.odds)) {
+    const po = poFav();
+    if (po) items.push(tile("Title favorite", pct(po.v), esc(po.t.name), href("playoffs", {}, "bracket")));
+    else if (D.teams.some(t => t.odds)) {
       const fav = D.teams.slice().sort((a, b) => b.odds.titlePct - a.odds.titlePct)[0];
       items.push(tile("Title favorite", pct(fav.odds.titlePct), esc(fav.name), href("playoffs", {}, "odds")));
     }
@@ -1743,7 +1748,7 @@
       : L.over ? `How the ${L.season} playoffs played out.` : M.started ? "The playoffs are underway. Live scores update with every refresh."
       : `The regular season is over and the seeds are set. Top ${L.playoffTeams} made it${M.byes ? `; the top ${M.byes} have a first-round bye` : ""}, reseeded each round so the best seed left plays the worst.`;
     main.innerHTML = `${playoffsHead("bracket", sub, M.started || L.over ? `<button type="button" class="share-btn" data-share="bracket">${SHARE_ICON}Share</button>` : "")}
-      <div class="bracket">${cols}${champCol}</div>${consolationHtml(matchBox)}`;
+      <div class="bracket">${cols}${champCol}</div>${poOddsHtml("title")}${consolationHtml(matchBox)}`;
   }
 
   // The rest of the playoff weeks: teams knocked out of the bracket play for 3rd-6th, and the teams that missed the
@@ -1805,12 +1810,190 @@
     if (n > 2) html += sect(`Places 3–${n}`, `Teams knocked out of the bracket keep playing for a final place: the semifinal losers play for 3rd${n > 4 ? ", the first-round losers for 5th" : ""}.`,
       groups.w, `Starts in week ${rs + 2}, once the first round has losers.`);
     if (lose > 1) html += sect(`Consolation ladder: places ${n + 1}–${size}`, `The ${lose} teams that missed the playoffs play every week of the playoffs too. The last week decides ${ordinal(n + 1)} through ${ordinal(size)}, and its last game decides who finishes last.`,
-      groups.l, "ESPN hasn't scheduled the consolation games yet.");
+      groups.l, "ESPN hasn't scheduled the consolation games yet.") + poOddsHtml("toilet");
     if (L.over) {
       const fin = D.teams.filter(t => t.finalRank).sort((a, b) => a.finalRank - b.finalRank);
       if (fin.length) html += `<section class="cons"><h2 class="cons-h">Final places</h2><ol class="cons-final">${fin.map(t => `<li><span class="cons-rank">${ordinal(t.finalRank)}</span>${logo(t)}<span class="bm-name">${esc(t.name)}</span><span class="muted">${t.seed ? ordinal(t.seed) + " seed" : ""}</span></li>`).join("")}</ol></section>`;
     }
     return html;
+  }
+
+  // ---------------------------------------------------------------- title and toilet-bowl odds
+  // Once the regular season is over, play the rest of the playoffs out 10,000 times: the bracket (reseeded each
+  // round, top seeds on a bye), the games for 3rd-6th and the consolation ladder. ESPN's pairings, checked against
+  // every playoff since 2023: the semifinal losers play for 3rd and the first-round losers for 5th in the last week;
+  // the ladder opens 7v8, 9v10, 11v12 (games A, B, C) and each next week is [winner A v winner B], [loser A v winner
+  // C], [loser B v loser C], so the last week's games decide 7th, 9th and 11th. Games already played count as they
+  // ended, games under way use ESPN's live win probability, and the rest come from each team's regular-season
+  // scoring (pulled halfway to the league average, like the playoff odds), half ESPN's projection for a week not yet
+  // started. A tied playoff game goes to the better seed. `through` is the last week whose results count (for "since
+  // kickoff" and "before the playoffs"); `live` lets this week's games in progress count.
+  const PO_SIMS = 10000;
+  function poSim(through, live) {
+    const rs = L.regularSeasonWeeks, n = L.playoffTeams, R = L.playoffRounds, last = L.finalWeek, size = D.teams.length;
+    const byes = Math.max(0, 2 ** R - n), roundWeeks = (D.settings || {}).playoffRoundWeeks || 1;
+    if (!regDone() || roundWeeks !== 1 || last - rs !== R || !D.teams.every(t => t.seed)) return null;
+    const seed = Object.fromEntries(D.teams.map(t => [t.id, t.seed]));
+    const field = D.teams.filter(t => t.seed <= n).sort((a, b) => a.seed - b.seed).map(t => t.id);
+    const out = D.teams.filter(t => t.seed > n).sort((a, b) => a.seed - b.seed).map(t => t.id);
+    if (![2, 6].includes(out.length) || n - 2 > 4) return null; // the ladders ESPN has given this league
+    // each team's weekly scoring, from the regular season
+    const reg = D.weeks.filter(w => w.week <= rs && w.final).flatMap(w => w.games.flatMap(g => g.sides.map(s => [s.team, s.pts])));
+    if (!reg.length) return null;
+    const all = reg.map(x => x[1]), avg = all.reduce((a, b) => a + b, 0) / all.length;
+    const sdOf = xs => { const m = xs.reduce((a, b) => a + b, 0) / xs.length; return Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / xs.length); };
+    const lsd = sdOf(all), M = {};
+    D.teams.forEach(t => {
+      const xs = reg.filter(x => x[0] === t.id).map(x => x[1]);
+      const ppg = xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : avg;
+      M[t.id] = [avg + 0.5 * (ppg - avg), Math.max(15, 0.5 * (xs.length > 2 ? sdOf(xs) : lsd) + 0.5 * lsd)];
+    });
+    // what's known about each game: a result, a live chance, or a projection
+    const known = {};
+    D.weeks.filter(w => w.week > rs && w.week <= through).forEach(w => {
+      const started = w.games.some(g => g.sides.some(s => s.pts > 0));
+      w.games.forEach(g => {
+        if (g.sides.length !== 2) return;
+        const [h, a] = g.sides, k = w.week + ":" + Math.min(h.team, a.team) + "-" + Math.max(h.team, a.team);
+        const wp = h.winProb != null && a.winProb != null && h.winProb + a.winProb > 0 ? h.winProb / (h.winProb + a.winProb) : null;
+        let win = g.winner === "HOME" ? h.team : g.winner === "AWAY" ? a.team : null;
+        if (win == null && wp != null && (wp === 0 || wp === 1)) win = wp === 1 ? h.team : a.team;
+        if (win == null && w.final) win = h.pts > a.pts || (h.pts === a.pts && seed[h.team] < seed[a.team]) ? h.team : a.team;
+        if (win != null) known[k] = { win };
+        else if (started && live && wp != null) known[k] = { p: wp, h: h.team };
+        else if (!started) known[k] = { proj: { [h.team]: h.proj, [a.team]: a.proj } };
+      });
+    });
+    let s = 0x5eed;
+    const rnd = () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const gauss = () => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
+    const play = (w, x, y) => { // -> [winner, loser]
+      const k = known[w + ":" + Math.min(x, y) + "-" + Math.max(x, y)] || {};
+      let win;
+      if (k.win != null) win = k.win;
+      else if (k.p != null) win = rnd() < k.p ? k.h : (k.h === x ? y : x);
+      else {
+        const sc = id => { const pr = k.proj && k.proj[id]; return (pr > 0 ? 0.5 * M[id][0] + 0.5 * pr : M[id][0]) + M[id][1] * gauss(); };
+        const sx = sc(x), sy = sc(y);
+        win = sx > sy || (sx === sy && seed[x] < seed[y]) ? x : y;
+      }
+      return win === x ? [x, y] : [y, x];
+    };
+    const tally = Object.fromEntries(D.teams.map(t => [t.id, new Array(size + 1).fill(0)]));
+    for (let i = 0; i < PO_SIMS; i++) {
+      const place = {};
+      // the bracket
+      let alive = field.slice(byes), wait = field.slice(0, byes), sfOut = [], qfOut = [];
+      for (let r = 1; r <= R; r++) {
+        const w = rs + r, bySeed = alive.slice().sort((a, b) => seed[a] - seed[b]), next = [], lost = [];
+        for (let j = 0; j < Math.floor(bySeed.length / 2); j++) {
+          const [win, lose] = play(w, bySeed[j], bySeed[bySeed.length - 1 - j]);
+          next.push(win); lost.push(lose);
+        }
+        if (r === R) { place[next[0]] = 1; place[lost[0]] = 2; }
+        else if (r === R - 1) sfOut = lost;
+        else if (r === R - 2) qfOut = lost;
+        alive = next.concat(wait); wait = [];
+      }
+      // 3rd-6th, decided in the last week
+      [[sfOut, 3], [qfOut, 5]].forEach(([pair, p]) => {
+        if (pair.length !== 2) return;
+        const [win, lose] = play(last, ...pair.sort((a, b) => seed[a] - seed[b]));
+        place[win] = p; place[lose] = p + 1;
+      });
+      // the consolation ladder
+      let games = [];
+      for (let j = 0; j + 1 < out.length; j += 2) games.push([out[j], out[j + 1]]);
+      for (let w = rs + 1; w <= last; w++) {
+        const res = games.map(g => play(w, g[0], g[1]));
+        if (w === last) res.forEach(([win, lose], j) => { place[win] = n + 1 + 2 * j; place[lose] = n + 2 + 2 * j; });
+        else games = res.length === 3 ? [[res[0][0], res[1][0]], [res[0][1], res[2][0]], [res[1][1], res[2][1]]] : [[res[0][0], res[0][1]]];
+      }
+      for (const id in place) tally[id][place[id]]++;
+    }
+    return Object.fromEntries(Object.entries(tally).map(([id, v]) => [id, v.map(x => 100 * x / PO_SIMS)]));
+  }
+  // the odds now, and what to compare them with: kickoff of the week under way, else the start of the last week
+  // played; finished seasons show the odds before the playoffs
+  let PO_CACHE = null;
+  function poOdds() {
+    const key = D.updated + "|" + L.season;
+    if (PO_CACHE && PO_CACHE.key === key) return PO_CACHE.v;
+    const rs = L.regularSeasonWeeks, last = L.finalWeek;
+    let v = null;
+    const now = poSim(last, true);
+    if (now) {
+      const pw = D.weeks.filter(w => w.week > rs && w.games.length);
+      const cur = pw.find(w => !w.final && w.games.some(g => g.sides.some(sd => sd.pts > 0)));
+      const done = pw.filter(w => w.final);
+      if (L.over) v = { now: poSim(rs, false), before: true };
+      else if (cur) v = { now, base: poSim(cur.week - 1, false), since: "since kickoff" };
+      else if (done.length) v = { now, base: poSim(done[done.length - 1].week - 1, false), since: `since week ${done[done.length - 1].week} started` };
+      else v = { now };
+    }
+    PO_CACHE = { key, v };
+    return v;
+  }
+  // the title favorite once the playoffs are set (the build's title odds stop at the end of the regular season)
+  function poFav() {
+    if (!L.isCurrent || L.over || !regDone()) return null;
+    const O = poOdds();
+    if (!O) return null;
+    const t = D.teams.slice().sort((a, b) => ((O.now[b.id] || [])[1] || 0) - ((O.now[a.id] || [])[1] || 0))[0];
+    const v = (O.now[t.id] || [])[1] || 0;
+    return v > 0 && v < 100 ? { t, v } : null;
+  }
+  function poOddsHtml(group) {
+    const O = poOdds();
+    if (!O) return "";
+    const n = L.playoffTeams, size = D.teams.length, P = O.now;
+    const at = (id, p) => (P[id] || [])[p] || 0;
+    const sum = (id, ps) => ps.reduce((a, p) => a + at(id, p), 0);
+    // change in percentage points; for last place, going up is bad news
+    const chg = (id, p, upIsBad) => {
+      if (!O.base) return "";
+      const d = ((P[id] || [])[p] || 0) - ((O.base[id] || [])[p] || 0);
+      return Math.abs(d) < 0.5 ? `<span class="muted">—</span>` : `<b class="${(d > 0) !== !!upIsBad ? "pos" : "neg"}">${d > 0 ? "▲" : "▼"}${Math.round(Math.abs(d))}</b>`;
+    };
+    const finish = t => t.finalRank ? `<b>${ordinal(t.finalRank)}</b>` : "";
+    const team = t => `<span class="tcell${isMine(t) ? " mine" : ""}">${logo(t)}<span><span class="tname">${esc(t.name)}</span><span class="team-mgr">${esc(t.manager)} · ${ordinal(t.seed)} seed</span></span></span>`;
+    const lead = O.before ? "before the playoffs" : "";
+    if (group === "title") {
+      const rows = D.teams.filter(t => t.seed <= n && (O.before || at(t.id, 1) + at(t.id, 2) > 0)).sort((a, b) => at(b.id, 1) - at(a.id, 1) || at(b.id, 2) - at(a.id, 2) || a.seed - b.seed);
+      if (!rows.length) return "";
+      const champ = O.before && D.teams.find(t => t.finalRank === 1);
+      const line = champ ? ` ${esc(champ.name)} won it with ${pct(at(champ.id, 1))} title odds going in.` : "";
+      const cols = [{ label: "Team", cell: team },
+        { label: "Make the final", num: 1, cell: t => barCell(sum(t.id, [1, 2])) },
+        { label: "Win the title", num: 1, cell: t => barCell(at(t.id, 1), "title") }];
+      if (O.base) cols.push({ label: "Title odds " + O.since, num: 1, cell: t => chg(t.id, 1) });
+      if (O.before) cols.push({ label: "Finished", num: 1, cell: finish });
+      return `<section class="cons po-odds"><h2 class="cons-h">Title odds${lead ? " " + lead : ""}</h2><p class="sub">${O.before ? `How the title race looked when the ${L.season} playoffs began.` : "Each team's chance to reach the championship and to win it, from 10,000 simulations of the games left."}${line}</p>${table(cols, rows)}</section>`;
+    }
+    const rows = D.teams.filter(t => t.seed > n).sort((a, b) => at(b.id, size) - at(a.id, size) || at(b.id, n + 1) - at(a.id, n + 1));
+    if (rows.length < 2) return "";
+    const loser = O.before && D.teams.find(t => t.finalRank === size);
+    const line = loser ? ` ${esc(loser.name)} finished last with ${pct(at(loser.id, size))} odds going in.` : "";
+    const cols = [{ label: "Team", cell: team },
+      { label: `Toilet bowl title (${ordinal(n + 1)})`, num: 1, cell: t => barCell(at(t.id, n + 1)) },
+      { label: `Last place (${ordinal(size)})`, num: 1, cell: t => barCell(at(t.id, size), "last") }];
+    if (O.base) cols.push({ label: "Last-place odds " + O.since, num: 1, cell: t => chg(t.id, size, true) });
+    if (O.before) cols.push({ label: "Finished", num: 1, cell: finish });
+    // every team at every place
+    const order = D.teams.slice().sort((a, b) => {
+      const ev = t => (P[t.id] || []).reduce((acc, v, p) => acc + v * p, 0);
+      return ev(a) - ev(b);
+    });
+    const cell = (t, p) => {
+      const v = at(t.id, p), a = v <= 0 ? 0 : Math.round(12 + 78 * Math.min(1, v / 60));
+      return `<td class="sg-c"${a ? ` style="--a:${a}%;--ad:${Math.round(a * 65 / 90)}%"` : ""} title="${esc(t.name)}: ${v.toFixed(1)}% to finish ${ordinal(p)}">${v >= 0.5 ? Math.round(v) : v > 0 ? "<1" : ""}</td>${p === n && p < size ? `<td class="sg-cut po" aria-hidden="true"></td>` : ""}`;
+    };
+    const places = Array.from({ length: size }, (_, i) => i + 1);
+    const grid = `<details class="po-grid"><summary>Every team's chance at every final place${lead ? " " + lead : ""}</summary>
+      <p class="note">Percent of the 10,000 simulations each team finished in each place (blank = never, &lt;1 = under 1%). The line after ${ordinal(n)} splits the playoff teams from the consolation ladder.</p>
+      <div class="sg-wrap" tabindex="0" role="region" aria-label="Every team's chance at every final place"><table class="sg"><thead><tr><th class="sg-t">Team</th>${places.map(p => `<th class="sg-h">${ordinal(p)}</th>${p === n && p < size ? `<th class="sg-cut po" aria-hidden="true"></th>` : ""}`).join("")}</tr></thead><tbody>${order.map(t =>
+        `<tr class="${isMine(t) ? "mine" : ""}"><th class="sg-t" scope="row">${logo(t)}<span>${esc(t.name)}</span></th>${places.map(p => cell(t, p)).join("")}</tr>`).join("")}</tbody></table></div></details>`;
+    return `<section class="cons po-odds"><h2 class="cons-h">Toilet bowl odds${lead ? " " + lead : ""}</h2><p class="sub">${O.before ? `How the bottom of the ${L.season} league looked when the playoffs began.` : `Who wins the toilet bowl and who finishes dead last, from 10,000 simulations of the consolation games left.`}${line}</p>${table(cols, rows)}${grid}</section>`;
   }
 
 
@@ -6207,6 +6390,9 @@
   // Every feature added to the site, grouped by the day it went live (newest first). Add new features at the top.
   // [title, where it lives, one-line description, link]
   const CHANGELOG = [
+    ["2026-12-15", [
+      ["Title and toilet bowl odds", "Playoffs", "Once the seeds are set, the bracket page shows each team's chance to reach the final and win the title, and each consolation team's chance to win the toilet bowl or finish dead last, with how much that's moved since kickoff. Open the grid for every team's chance at every final place. Past seasons show how the odds looked before their playoffs began.", "#/playoffs"],
+    ]],
     ["2026-12-13", [
       ["Playoff bracket and consolation games", "Playoffs", "Once the regular season is over, the Playoffs tab is just the bracket: the championship bracket, then the games for 3rd through 6th and the consolation ladder for everyone who missed the playoffs, with the last week's games labeled by the place they decide (including the last-place game). After the season, the final places for all 12 teams.", "#/playoffs"],
     ]],
